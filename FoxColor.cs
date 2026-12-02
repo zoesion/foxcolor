@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.14";   // 每次发版 +0.01
+        public const string Version = "2.15";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -133,6 +133,15 @@ namespace FoxColor
             {
                 var probe = new TrayApp(false, true);
                 Finish(probe.AboutText());
+                probe.ShutdownForTest();
+                return;
+            }
+
+            string shot = ArgValue(args, "--panel-shot");
+            if (shot != null)
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.PanelShot(shot));
                 probe.ShutdownForTest();
                 return;
             }
@@ -1399,6 +1408,10 @@ namespace FoxColor
         Form _panelForm;
         List<Button> _panelTiles;
 
+        float _uiScale = 1f;
+
+        int S(int v) { return (int)Math.Round(v * _uiScale); }
+
         void ShowPanel()
         {
             if (_panelForm != null && !_panelForm.IsDisposed) { _panelForm.Activate(); return; }
@@ -1411,19 +1424,26 @@ namespace FoxColor
             f.FormBorderStyle = FormBorderStyle.FixedSingle;
             f.MaximizeBox = false;
             f.BackColor = Color.White;
-            f.ClientSize = new Size(780, 330);
+            try
+            {
+                using (var g = Graphics.FromHwnd(IntPtr.Zero))
+                    _uiScale = Math.Max(1f, g.DpiX / 96f);
+            }
+            catch { _uiScale = 1f; }
+
+            f.ClientSize = new Size(S(780), S(330));
             try { f.Font = new Font("Microsoft YaHei UI", 9F); } catch { }
 
             var title = new Label();
             title.Text = "FoxColor";
             title.Font = new Font(f.Font.FontFamily, 16F, FontStyle.Bold);
-            title.SetBounds(20, 10, 240, 30);
+            title.SetBounds(S(20), S(8), S(260), S(34));
             f.Controls.Add(title);
 
             var ver = new Label();
             ver.Text = "V" + Program.Version;
             ver.ForeColor = Color.Gray;
-            ver.SetBounds(20, 40, 60, 18);
+            ver.SetBounds(S(20), S(44), S(62), S(18));
             f.Controls.Add(ver);
 
             string sub = (_panel == null) ? "" : (_panel.Manufacturer + " " + _panel.Model + "   "
@@ -1431,11 +1451,11 @@ namespace FoxColor
             var info = new Label();
             info.Text = sub + "     ICC: " + Icc.CurrentName();
             info.ForeColor = Color.FromArgb(90, 96, 106);
-            info.SetBounds(80, 40, 690, 18);
+            info.SetBounds(S(84), S(44), S(690), S(18));
             f.Controls.Add(info);
 
             _panelTiles = new List<Button>();
-            int tileW = 96, tileH = 100, gap = 8, x0 = 20;
+            int tileW = S(98), tileH = S(110), gap = S(8), x0 = S(20);
             for (int i = 0; i < Modes.All.Length; i++)
             {
                 ModeDef m = Modes.All[i];
@@ -1446,14 +1466,14 @@ namespace FoxColor
                 b.FlatAppearance.BorderSize = 1;
                 b.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
                 b.BackColor = Color.White;
-                b.Image = Glyph(m.Id, 36);
+                b.Image = Glyph(m.Id, S(36));
                 b.Text = m.Label;
                 b.Tag = m.Id;
                 b.TextImageRelation = TextImageRelation.ImageAboveText;
                 b.TextAlign = ContentAlignment.BottomCenter;
                 b.ImageAlign = ContentAlignment.TopCenter;
-                b.Padding = new Padding(0, 8, 0, 6);
-                b.SetBounds(x0 + idx * (tileW + gap), 70, tileW, tileH);
+                b.Padding = new Padding(0, S(6), 0, S(2));
+                b.SetBounds(x0 + idx * (tileW + gap), S(70), tileW, tileH);
                 string id = m.Id;
                 b.Click += delegate { SelectMode(id); };
                 f.Controls.Add(b);
@@ -1463,7 +1483,7 @@ namespace FoxColor
             var auto = new CheckBox();
             auto.Text = Lang.T("开机自启", "Start at login");
             auto.Checked = Autostart.IsOn();
-            auto.SetBounds(20, 190, 170, 24);
+            auto.SetBounds(S(20), S(192), S(170), S(24));
             auto.CheckedChanged += delegate
             {
                 bool ok = Autostart.Set(auto.Checked);
@@ -1474,7 +1494,7 @@ namespace FoxColor
             var clampAuto = new CheckBox();
             clampAuto.Text = Lang.T("随 FoxColor 启动钳制", "Start clamp with FoxColor");
             clampAuto.Checked = Config.ClampAuto;
-            clampAuto.SetBounds(200, 190, 250, 24);
+            clampAuto.SetBounds(S(200), S(192), S(270), S(24));
             clampAuto.CheckedChanged += delegate { Config.ClampAuto = clampAuto.Checked; };
             f.Controls.Add(clampAuto);
 
@@ -1482,7 +1502,7 @@ namespace FoxColor
             langBtn.Text = Lang.T("语言：中文", "Language: English");
             langBtn.FlatStyle = FlatStyle.Flat;
             langBtn.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
-            langBtn.SetBounds(470, 187, 150, 28);
+            langBtn.SetBounds(S(500), S(189), S(150), S(28));
             langBtn.Click += delegate
             {
                 SetLanguage(Lang.En ? "zh" : "en");
@@ -1491,12 +1511,12 @@ namespace FoxColor
             };
             f.Controls.Add(langBtn);
 
-            int by = 228;
-            var reapply = PanelButton(Lang.T("重刷 LUT", "Reapply LUT"), 20, by, 120);
+            int by = S(232);
+            var reapply = PanelButton(Lang.T("重刷 LUT", "Reapply LUT"), S(20), by, S(130));
             reapply.Click += delegate { ApplyMode(_mode, "手动"); };
             f.Controls.Add(reapply);
 
-            var cm = PanelButton(Lang.T("颜色管理", "Color management"), 150, by, 130);
+            var cm = PanelButton(Lang.T("颜色管理", "Color management"), S(165), by, S(150));
             cm.Click += delegate
             {
                 string d;
@@ -1505,7 +1525,7 @@ namespace FoxColor
             };
             f.Controls.Add(cm);
 
-            var clamp = PanelButton(Lang.T("钳制设置", "Clamp settings"), 290, by, 130);
+            var clamp = PanelButton(Lang.T("钳制设置", "Clamp settings"), S(330), by, S(140));
             clamp.Click += delegate
             {
                 string exe = Clamp.FindTool();
@@ -1514,11 +1534,11 @@ namespace FoxColor
             };
             f.Controls.Add(clamp);
 
-            var about = PanelButton(Lang.T("关于", "About"), 430, by, 100);
+            var about = PanelButton(Lang.T("关于", "About"), S(485), by, S(100));
             about.Click += delegate { ShowAbout(); };
             f.Controls.Add(about);
 
-            var close = PanelButton(Lang.T("关闭", "Close"), 640, by, 100);
+            var close = PanelButton(Lang.T("关闭", "Close"), S(660), by, S(100));
             close.Click += delegate { f.Close(); };
             f.Controls.Add(close);
 
@@ -1526,7 +1546,7 @@ namespace FoxColor
             hint.Text = Lang.T("LUT 管 gamma / 色温；色域切换（AdobeRGB / P3）需在钳制工具里设 target",
                 "LUT handles gamma / white point; gamut (AdobeRGB / P3) needs a clamp-tool target");
             hint.ForeColor = Color.Gray;
-            hint.SetBounds(20, 282, 740, 20);
+            hint.SetBounds(S(20), S(286), S(740), S(20));
             f.Controls.Add(hint);
 
             f.FormClosed += delegate { _panelForm = null; _panelTiles = null; };
@@ -1936,6 +1956,32 @@ namespace FoxColor
             _pending = "显示设置变化";
         }
 
+        public string PanelShot(string path)
+        {
+            try
+            {
+                ShowPanel();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(400);
+                Application.DoEvents();
+                var f = _panelForm;
+                if (f == null) return "shot FAIL no form";
+                var bmp = new Bitmap(f.Width, f.Height);
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                bmp.Dispose();
+                _panelForm = null;
+                _panelTiles = null;
+                f.Close();
+                f.Dispose();
+                return "shot ok " + path;
+            }
+            catch (Exception ex)
+            {
+                return "shot FAIL " + ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
         public string TestPanel()
         {
             try
@@ -2113,6 +2159,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 

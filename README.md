@@ -1,9 +1,9 @@
-# FoxColor
+﻿# FoxColor
 
 Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
 单文件 C#（WinForms），无控制台，托盘常驻；带一个和 True Color 类似的面板窗口。
 
-- 版本：V2.14（2026-12-02）
+- 版本：V2.15（2026-12-02）
 - 版本规则：每次发版 +0.01（2.13 → 2.14 → 2.15 …）
 - 运行目录：`D:\AI\tools\foxcolor`
 - 配置/日志：`%APPDATA%\FoxColor\`
@@ -12,6 +12,8 @@ Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
 - 图标：红黄蓝三色科技狐狸头（`foxcolor.ico`，内嵌 exe）
 
 ## 面板（双击托盘图标打开）
+
+![panel](docs/panel.png)
 
 ```
 FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440 240Hz
@@ -23,6 +25,12 @@ FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440
 ```
 
 点磁贴即切换，当前档高亮；托盘菜单里也有同样 7 档。
+
+## 图标
+
+![icon](docs/icon.png)
+
+红黄蓝三色科技狐狸头，7 个尺寸内嵌 exe，托盘 / 窗口 / 任务栏共用。
 
 ## 7 档模式
 
@@ -102,3 +110,4 @@ docs/           设计与验证记录
 3. 只对主显示器生效。
 4. ICC 自动关联未实现，用 Windows 颜色管理手动管。
 5. 真钳制依赖第三方 GPLv3 程序，独立进程调用，本仓库不含其代码。
+
