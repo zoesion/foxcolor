@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.28";   // 每次发版 +0.01
+        public const string Version = "2.29";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1626,7 +1626,6 @@ namespace FoxColor
 
         float _hover;
         bool _hovering;
-        readonly System.Windows.Forms.Timer _anim;
 
         static readonly Color Accent = Color.FromArgb(41, 121, 255);
         static readonly Color BaseBorder = Color.FromArgb(220, 224, 230);
@@ -1638,32 +1637,24 @@ namespace FoxColor
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Cursor = Cursors.Hand;
-            _anim = new System.Windows.Forms.Timer();
-            _anim.Interval = 15;
-            _anim.Tick += delegate
-            {
-                float target = _hovering ? 1f : 0f;
-                float d = target - _hover;
-                if (Math.Abs(d) < 0.02f) { _hover = target; _anim.Stop(); }
-                else _hover += Math.Sign(d) * 0.12f;
-                Invalidate();
-            };
         }
 
+        // 悬停只切换一次状态，不再跑动画定时器（连续重绘会让界面看着闪）
         public float HoverPreview
         {
             set { _hover = Math.Max(0f, Math.Min(1f, value)); _hovering = value > 0; Invalidate(); }
         }
 
-        protected override void OnMouseEnter(EventArgs e) { _hovering = true; _anim.Start(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hovering = false; _anim.Start(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { _hover = 0.55f; Invalidate(); base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e)
+        void SetHover(bool on)
         {
-            _hovering = ClientRectangle.Contains(e.Location);
-            _anim.Start();
-            base.OnMouseUp(e);
+            if (_hovering == on && Math.Abs(_hover - (on ? 1f : 0f)) < 0.001f) return;
+            _hovering = on;
+            _hover = on ? 1f : 0f;
+            Invalidate();
         }
+
+        protected override void OnMouseEnter(EventArgs e) { SetHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { SetHover(false); base.OnMouseLeave(e); }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -3296,6 +3287,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
