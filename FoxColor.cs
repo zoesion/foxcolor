@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.17";   // 每次发版 +0.01
+        public const string Version = "2.18";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1805,19 +1805,21 @@ namespace FoxColor
             sb.AppendLine(Lang.T("· 托盘可切中文 / English",
                 "· Chinese / English UI"));
             sb.AppendLine();
-            sb.AppendLine(Lang.T("【支持的显示屏】", "[Supported displays]"));
-            sb.AppendLine(Lang.T("· LUT 档（游戏玩家 / 抗蓝光 / 文书处理 / 电影等）：任何 Windows 显示器都能用，不挑型号。",
-                "· LUT modes (Gamer / Anti-Blue / Office / Movie...): work on any Windows display."));
-            sb.AppendLine(Lang.T("· 真色域钳制（sRGB / AdobeRGB / Display P3）：与面板型号无关，看显卡和系统——",
-                "· Gamut clamp (sRGB / AdobeRGB / Display P3): independent of panel model; needs a supported GPU/OS:"));
-            sb.AppendLine(Lang.T("  NVIDIA GTX 10xx+ / AMD RX 400+ 或 Ryzen 核显 / Intel 10 代核显+，Windows 10 2004+。",
-                "  NVIDIA GTX 10xx+, AMD RX 400+/Ryzen iGPU, Intel 10th-gen iGPU+, Windows 10 2004+."));
-            sb.AppendLine(Lang.T("· 本机已验证：BOE NE173QHM-NZ2（17.1\"，2560×1440 240Hz，广色域约 136% sRGB），RTX 3080 Ti Laptop，驱动 621.14。",
-                "· Verified here: BOE NE173QHM-NZ2 (17.1\", 2560x1440 240Hz, ~136% sRGB), RTX 3080 Ti Laptop, driver 621.14."));
-            sb.AppendLine(Lang.T("· 同系列参考：BOE NE156QHM / NE173QHM 系列，MSI GE76/GP76 常见广色域面板；不同批次以 EDID 实读为准。",
-                "· Same family: BOE NE156QHM / NE173QHM series and common wide-gamut panels on MSI GE76/GP76; trust the EDID readout."));
-            sb.AppendLine(Lang.T("· 面板型号不影响功能：只决定色域大小和观感，工具按 EDID 显示，不写死型号。",
-                "· Panel model does not change features; it only affects gamut and look. The tool reads EDID, never hardcodes a model."));
+            sb.AppendLine(Lang.T("【怎么知道我的屏要不要钳】", "[Does my display benefit?]"));
+            sb.AppendLine(Lang.T("· 看商品页/参数里的“色域”：", "· Check the panel specs for the color gamut:"));
+            sb.AppendLine(Lang.T("  写 100% sRGB、72% NTSC → 普通屏，钳制前后几乎没差别，不用折腾",
+                "  100% sRGB or 72% NTSC: ordinary panel, clamping makes almost no visible difference"));
+            sb.AppendLine(Lang.T("  写 100% DCI-P3、100% AdobeRGB、>100% sRGB → 广色域，值得钳，颜色会明显收回来",
+                "  100% DCI-P3, 100% AdobeRGB or >100% sRGB: wide gamut, worth clamping; colors visibly calm down"));
+            sb.AppendLine(Lang.T("  OLED 基本都算广色域", "  OLED panels are wide gamut in practice"));
+            sb.AppendLine(Lang.T("· 型号不用对号入座：LUT 7 档任何屏都能用；真钳制看显卡和系统——",
+                "· No model matching needed: the 7 LUT modes work on any display; true clamp needs a supported GPU/OS:"));
+            sb.AppendLine(Lang.T("  NVIDIA GTX 10xx+ / AMD RX 400+ / Intel 10 代核显+，Windows 10 2004+。",
+                "  NVIDIA GTX 10xx+, AMD RX 400+, Intel 10th-gen iGPU+, Windows 10 2004+."));
+            sb.AppendLine(Lang.T("· 本机：BOE NE173QHM-NZ2，约 136% sRGB，属于“值得钳”的那类。",
+                "· This machine: BOE NE173QHM-NZ2, about 136% sRGB, so clamping is worthwhile."));
+            sb.AppendLine(Lang.T("· 常见广色域系列（查参数用）：BOE NE173QHM / NE156QHM（2K 高刷 P3）、AUO B173ZAN / B156ZAN（4K AdobeRGB）、三星 OLED。",
+                "· Common wide-gamut families: BOE NE173QHM / NE156QHM (QHD high refresh, P3), AUO B173ZAN / B156ZAN (4K, AdobeRGB), Samsung OLED."));
             sb.AppendLine();
 
             sb.AppendLine(Lang.T("【做不到什么】", "[Limitations]"));
@@ -2300,6 +2302,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
