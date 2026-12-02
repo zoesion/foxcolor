@@ -1,4 +1,4 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.18";   // 每次发版 +0.01
+        public const string Version = "2.19";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -199,25 +199,19 @@ namespace FoxColor
         {
             action = (action ?? "").Trim().ToLowerInvariant();
             string exe = Clamp.FindTool();
-            bool running = Clamp.IsRunning();
             if (action == "status")
-                return "clamp tool=" + (exe == null ? "none" : exe) + " running=" + running
+                return "clamp tool=" + (exe == null ? "none" : exe)
+                    + " running=" + Clamp.IsRunning()
+                    + " clamped=" + Icc.IsClamped()
+                    + " icc=" + Icc.CurrentName()
                     + " driver=" + Clamp.NvidiaVersion(Clamp.DriverVersion());
 
-            if (action == "on")
+            if (action == "on" || action == "off")
             {
-                if (exe == null) return "clamp FAIL 未安装（先打开下载页安装）";
-                if (running) return "clamp already running " + exe;
+                if (action == "on" && exe == null) return "clamp FAIL 未安装（先打开下载页安装）";
                 string detail;
-                bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
-                return (ok ? "clamp started " : "clamp FAIL ") + detail;
-            }
-            if (action == "off")
-            {
-                if (!running) return "clamp not running";
-                string detail;
-                bool ok = Clamp.Stop(out detail);
-                return (ok ? "clamp stopped " : "clamp FAIL ") + detail;
+                bool ok = Clamp.SetEnabled(action == "on", out detail);
+                return (ok ? "clamp " + action + " OK " : "clamp FAIL ") + detail;
             }
             return "usage: --clamp status|on|off";
         }
@@ -543,6 +537,12 @@ namespace FoxColor
     static class Native
     {
         public const int ENUM_CURRENT_SETTINGS = -1;
+        public static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
+        public const uint WM_SETTINGCHANGE = 0x001A;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam,
+            string lParam, uint flags, uint timeout, out IntPtr result);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern bool EnumDisplaySettingsW(string deviceName, int modeNum, ref DEVMODE devMode);
@@ -857,6 +857,149 @@ namespace FoxColor
             return list;
         }
 
+        public static string MonitorId = "";
+        const string AssocRoot = @"Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\{4d36e96e-e325-11ce-bfc1-08002be10318}";
+
+        // 找到当前显示器的设备实例号（0000/0001/...），用于写 per-user 关联
+        public static string FindDisplayInstance()
+        {
+            if (string.IsNullOrEmpty(MonitorId))
+            {
+                try
+                {
+                    var p = PanelInfo.Load();
+                    MonitorId = p.Manufacturer + p.ProductCode.ToString("X4");
+                }
+                catch { }
+            }
+            if (string.IsNullOrEmpty(MonitorId)) return null;
+            // 1) 优先按显示器型号匹配类实例
+            try
+            {
+                using (var cls = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Class\{4d36e96e-e325-11ce-bfc1-08002be10318}"))
+                {
+                    if (cls != null)
+                    {
+                        foreach (string sub in cls.GetSubKeyNames())
+                        {
+                            using (var k = cls.OpenSubKey(sub))
+                            {
+                                if (k == null) continue;
+                                string match = k.GetValue("MatchingDeviceId") as string;
+                                if (match != null && match.IndexOf(MonitorId, StringComparison.OrdinalIgnoreCase) >= 0)
+                                    return sub;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            // 2) 回退：按“当前生效的 ICC 名字”匹配 per-user 关联实例
+            try
+            {
+                string cur = CurrentName();
+                if (string.IsNullOrEmpty(cur) || cur == "（无）") return null;
+                using (var root = Registry.CurrentUser.OpenSubKey(AssocRoot))
+                {
+                    if (root == null) return null;
+                    foreach (string sub in root.GetSubKeyNames())
+                    {
+                        using (var k = root.OpenSubKey(sub))
+                        {
+                            if (k == null) continue;
+                            var arr = k.GetValue("ICMProfile") as string[];
+                            if (arr == null) continue;
+                            for (int i = 0; i < arr.Length; i++)
+                                if (string.Equals(arr[i], cur, StringComparison.OrdinalIgnoreCase))
+                                    return sub;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // 直接改 HKCU 的 per-user 关联 + 广播，实测可立即切换显示默认配置
+        public static bool SetDefaultProfile(string profileName, out string detail)
+        {
+            detail = "";
+            string inst = FindDisplayInstance();
+            if (inst == null) { detail = "未找到显示实例（" + MonitorId + "）"; return false; }
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(AssocRoot + "\\" + inst))
+                {
+                    if (k == null) { detail = "无法打开关联键"; return false; }
+                    k.SetValue("UsePerUserProfiles", 1, RegistryValueKind.DWord);
+                    k.SetValue("ICMProfile", new string[] { profileName }, RegistryValueKind.MultiString);
+                }
+                IntPtr result;
+                Native.SendMessageTimeout(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE,
+                    IntPtr.Zero, "ICM", 2, 1000, out result);
+
+                // 先确认注册表写进去了（GDI 的 ICC 缓存可能在本进程里滞后）
+                string written = null;
+                using (var k = Registry.CurrentUser.OpenSubKey(AssocRoot + "\\" + inst))
+                {
+                    var arr = k == null ? null : k.GetValue("ICMProfile") as string[];
+                    if (arr != null && arr.Length > 0) written = arr[0];
+                }
+                if (!string.Equals(written, profileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    detail = "写入校验失败（" + written + "）";
+                    return false;
+                }
+                for (int i = 0; i < 12; i++)
+                {
+                    System.Threading.Thread.Sleep(250);
+                    if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        detail = "已切换 " + profileName;
+                        return true;
+                    }
+                }
+                detail = "已写入 " + profileName + "（新进程/下次读到时生效）";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
+        public static bool IsClamped()
+        {
+            try
+            {
+                using (var root = Registry.CurrentUser.OpenSubKey(AssocRoot))
+                {
+                    if (root == null) return false;
+                    foreach (string sub in root.GetSubKeyNames())
+                    {
+                        using (var k = root.OpenSubKey(sub))
+                        {
+                            if (k == null) continue;
+                            var arr = k.GetValue("ICMProfile") as string[];
+                            if (arr == null) continue;
+                            for (int i = 0; i < arr.Length; i++)
+                            {
+                                string n = arr[i] ?? "";
+                                if (n.StartsWith("[SDR]", StringComparison.OrdinalIgnoreCase) ||
+                                    n.IndexOf("msovideo", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    return true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         // 说明：本机 WCS 关联接口（WcsAssociateColorProfileWithDevice）实测不改变
         // 显示默认配置，且 per-user scope 会阻塞；因此不自动关联，改由 Windows
         // 颜色管理（colorcpl.exe）完成，FoxColor 只负责显示与打开入口。
@@ -934,12 +1077,10 @@ namespace FoxColor
 
     static class Config
     {
-        static Dictionary<string, string> _map;
-
-        static Dictionary<string, string> Load()
+        // 每次读文件，保证另一个进程（CLI 或面板）改过之后本进程能看到
+        static Dictionary<string, string> Read()
         {
-            if (_map != null) return _map;
-            _map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 string p = Path.Combine(Paths.DataDir(), "config.txt");
@@ -949,21 +1090,21 @@ namespace FoxColor
                     {
                         int eq = line.IndexOf('=');
                         if (eq <= 0) continue;
-                        _map[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                        map[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
                     }
                 }
             }
             catch { }
-            return _map;
+            return map;
         }
 
-        static void Save()
+        static void Write(Dictionary<string, string> map)
         {
             try
             {
                 Directory.CreateDirectory(Paths.DataDir());
                 var sb = new StringBuilder();
-                foreach (var kv in Load()) sb.AppendLine(kv.Key + "=" + kv.Value);
+                foreach (var kv in map) sb.AppendLine(kv.Key + "=" + kv.Value);
                 File.WriteAllText(Path.Combine(Paths.DataDir(), "config.txt"), sb.ToString(), Encoding.UTF8);
             }
             catch { }
@@ -971,20 +1112,20 @@ namespace FoxColor
 
         public static bool ClampAuto
         {
-            get { string v; return Load().TryGetValue("clamp_auto", out v) && v == "1"; }
-            set { Load()["clamp_auto"] = value ? "1" : "0"; Save(); }
+            get { string v; return Read().TryGetValue("clamp_auto", out v) && v == "1"; }
+            set { var m = Read(); m["clamp_auto"] = value ? "1" : "0"; Write(m); }
         }
 
         public static string ClampPreset
         {
-            get { string v; return Load().TryGetValue("clamp_preset", out v) ? v : ""; }
-            set { Load()["clamp_preset"] = value ?? ""; Save(); }
+            get { string v; return Read().TryGetValue("clamp_preset", out v) ? v : ""; }
+            set { var m = Read(); m["clamp_preset"] = value ?? ""; Write(m); }
         }
 
         public static string Language
         {
-            get { string v; return Load().TryGetValue("lang", out v) && v == "en" ? "en" : "zh"; }
-            set { Load()["lang"] = value == "en" ? "en" : "zh"; Save(); }
+            get { string v; return Read().TryGetValue("lang", out v) && v == "en" ? "en" : "zh"; }
+            set { var m = Read(); m["lang"] = value == "en" ? "en" : "zh"; Write(m); }
         }
     }
 
@@ -1175,6 +1316,55 @@ namespace FoxColor
             return Lang.T("钳制工具：", "Clamp tool: ") + Path.GetFileName(exe)
                 + (IsRunning() ? Lang.T("（运行中）", " (running)") : Lang.T("（未运行）", " (stopped)"));
         }
+
+        // 一键开/关真色域钳制：开=重启工具让它重新应用；关=停掉工具并把 ICC 恢复成 sRGB
+        public static bool SetEnabled(bool on, out string detail)
+        {
+            if (on)
+            {
+                string exe = FindTool();
+                if (exe == null) { detail = Lang.T("未安装钳制工具", "clamp tool not installed"); return false; }
+                Config.ClampAuto = true;
+                string d;
+                Stop(out d);
+                System.Threading.Thread.Sleep(400);
+                string started;
+                if (!Start(exe, Config.ClampPreset, out started))
+                {
+                    detail = Lang.T("启动失败：", "start failed: ") + started;
+                    return false;
+                }
+                for (int i = 0; i < 20; i++)
+                {
+                    System.Threading.Thread.Sleep(300);
+                    if (Icc.IsClamped()) { detail = Lang.T("钳制已开启", "clamp enabled"); return true; }
+                }
+                // 兜底：直接关联它生成的 [SDR] 配置
+                foreach (string p in Icc.List())
+                {
+                    if (p.StartsWith("[SDR]", StringComparison.OrdinalIgnoreCase) &&
+                        p.IndexOf(Icc.MonitorId, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        string d2;
+                        if (Icc.SetDefaultProfile(p, out d2))
+                        {
+                            detail = Lang.T("钳制已开启（直接关联）", "clamp enabled (direct profile)") + " " + p;
+                            return true;
+                        }
+                    }
+                }
+                detail = Lang.T("工具已启动，但 ICC 未切换（当前 ", "tool started but ICC unchanged (") + Icc.CurrentName() + ")";
+                return false;
+            }
+            else
+            {
+                Config.ClampAuto = false;
+                string d;
+                Stop(out d);
+                bool ok = Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out detail);
+                return ok;
+            }
+        }
     }
 
     // ---------------- 面板磁贴（悬停动画 + 选中态） ----------------
@@ -1313,6 +1503,9 @@ namespace FoxColor
         DateTime _lastClampStart = DateTime.MinValue;
         int _burst;
         int _tick;
+        CheckBox _panelClamp;
+        volatile string _clampMsg;
+        volatile bool _clampBusy;
         bool _exiting;
 
         public TrayApp(bool minimize, bool testMode = false)
@@ -1320,6 +1513,7 @@ namespace FoxColor
             Log.Init();
             _panel = PanelInfo.Load();
             Icc.InitDevice();
+            Icc.MonitorId = _panel.Manufacturer + _panel.ProductCode.ToString("X4");
             _mode = LoadState();
 
             _icon = new NotifyIcon();
@@ -1593,7 +1787,7 @@ namespace FoxColor
             var auto = new CheckBox();
             auto.Text = Lang.T("开机自启", "Start at login");
             auto.Checked = Autostart.IsOn();
-            auto.SetBounds(S(20), S(192), S(170), S(24));
+            auto.SetBounds(S(20), S(192), S(160), S(24));
             auto.CheckedChanged += delegate
             {
                 bool ok = Autostart.Set(auto.Checked);
@@ -1601,10 +1795,21 @@ namespace FoxColor
             };
             f.Controls.Add(auto);
 
+            _panelClamp = new CheckBox();
+            _panelClamp.Text = Lang.T("真色域钳制", "Gamut clamp");
+            _panelClamp.Checked = Icc.IsClamped();
+            _panelClamp.SetBounds(S(195), S(192), S(140), S(24));
+            _panelClamp.CheckedChanged += delegate
+            {
+                if (_clampBusy) return;
+                ToggleClamp(_panelClamp.Checked);
+            };
+            f.Controls.Add(_panelClamp);
+
             var clampAuto = new CheckBox();
             clampAuto.Text = Lang.T("随 FoxColor 启动钳制", "Start clamp with FoxColor");
             clampAuto.Checked = Config.ClampAuto;
-            clampAuto.SetBounds(S(200), S(192), S(270), S(24));
+            clampAuto.SetBounds(S(345), S(192), S(190), S(24));
             clampAuto.CheckedChanged += delegate { Config.ClampAuto = clampAuto.Checked; };
             f.Controls.Add(clampAuto);
 
@@ -1612,7 +1817,7 @@ namespace FoxColor
             langBtn.Text = Lang.T("语言：中文", "Language: English");
             langBtn.FlatStyle = FlatStyle.Flat;
             langBtn.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
-            langBtn.SetBounds(S(500), S(189), S(150), S(28));
+            langBtn.SetBounds(S(545), S(189), S(150), S(28));
             langBtn.Click += delegate
             {
                 SetLanguage(Lang.En ? "zh" : "en");
@@ -1635,16 +1840,15 @@ namespace FoxColor
             };
             f.Controls.Add(cm);
 
-            var clamp = PanelButton(Lang.T("钳制设置", "Clamp settings"), S(330), by, S(140));
-            clamp.Click += delegate
+            var restore = PanelButton(Lang.T("恢复 sRGB 默认", "Restore sRGB"), S(330), by, S(150));
+            restore.Click += delegate
             {
-                string exe = Clamp.FindTool();
-                if (exe == null) { _lastAction = Lang.T("钳制工具未安装", "Clamp tool not installed"); BuildMenu(); return; }
-                try { Process.Start(exe); } catch (Exception ex) { Log.Write("clamp", "gui: " + ex.Message); }
+                if (_clampBusy) return;
+                ToggleClamp(false);
             };
-            f.Controls.Add(clamp);
+            f.Controls.Add(restore);
 
-            var about = PanelButton(Lang.T("关于", "About"), S(485), by, S(100));
+            var about = PanelButton(Lang.T("关于", "About"), S(495), by, S(100));
             about.Click += delegate { ShowAbout(); };
             f.Controls.Add(about);
 
@@ -1653,13 +1857,13 @@ namespace FoxColor
             f.Controls.Add(close);
 
             var hint = new Label();
-            hint.Text = Lang.T("LUT 管 gamma / 色温；色域切换（AdobeRGB / P3）需在钳制工具里设 target",
-                "LUT handles gamma / white point; gamut (AdobeRGB / P3) needs a clamp-tool target");
+            hint.Text = Lang.T("钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
+                "No need to touch the clamp tool; toggle it here. LUT handles gamma/white point only.");
             hint.ForeColor = Color.Gray;
             hint.SetBounds(S(20), S(286), S(740), S(20));
             f.Controls.Add(hint);
 
-            f.FormClosed += delegate { _panelForm = null; _panelTiles = null; };
+            f.FormClosed += delegate { _panelForm = null; _panelTiles = null; _panelClamp = null; };
             UpdateTiles();
             f.Show();
             f.Activate();
@@ -1692,6 +1896,25 @@ namespace FoxColor
                 t.Selected = (t.ModeId == _mode);
                 t.Invalidate();
             }
+        }
+
+        // 一键开/关钳制（后台执行，完成后由 OnTick 回报并刷新界面）
+        void ToggleClamp(bool on)
+        {
+            if (_clampBusy) return;
+            _clampBusy = true;
+            if (_panelClamp != null && !_panelClamp.IsDisposed) _panelClamp.Enabled = false;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string detail;
+                bool ok;
+                try { ok = Clamp.SetEnabled(on, out detail); }
+                catch (Exception ex) { ok = false; detail = ex.GetType().Name + ": " + ex.Message; }
+                _clampMsg = (ok
+                    ? (on ? Lang.T("钳制已开启", "clamp enabled") : Lang.T("钳制已关闭，ICC 恢复 sRGB", "clamp disabled, ICC restored"))
+                    : Lang.T("钳制切换失败：", "clamp toggle failed: "))
+                    + " · " + detail;
+            });
         }
 
         static Bitmap Glyph(string id, int size)
@@ -1822,6 +2045,19 @@ namespace FoxColor
                 "· Common wide-gamut families: BOE NE173QHM / NE156QHM (QHD high refresh, P3), AUO B173ZAN / B156ZAN (4K, AdobeRGB), Samsung OLED."));
             sb.AppendLine();
 
+            sb.AppendLine(Lang.T("【游戏里要注意】", "[In games]"));
+            sb.AppendLine(Lang.T("· 大多数游戏输出 sRGB，钳制开着更接近作者想要的画面；觉得发灰就关钳制对比一下",
+                "· Most games output sRGB, so clamping usually matches the intended look; toggle it off to compare if it looks washed out"));
+            sb.AppendLine(Lang.T("· 独占全屏可能绕过 DWM，驱动层钳制一般还在；个别游戏会重置 gamma，看门狗 3 秒内补回来",
+                "· Exclusive fullscreen may bypass DWM; the driver-level clamp usually stays. Some games reset gamma; the watchdog restores it within 3s"));
+            sb.AppendLine(Lang.T("· 游戏开 HDR 时 Windows 会忽略 LUT，别指望这 7 档",
+                "· With HDR on, Windows ignores the LUT; the 7 modes will not apply"));
+            sb.AppendLine(Lang.T("· 游戏内的 gamma / 亮度先调默认，再叠 FoxColor，否则容易过亮或过灰",
+                "· Reset in-game gamma/brightness to defaults before using FoxColor, otherwise you get double adjustments"));
+            sb.AppendLine(Lang.T("· 钳制工具不用动它的设置：面板上有「真色域钳制」开关和「恢复 sRGB 默认」",
+                "· No need to touch the clamp tool's settings: use the panel's clamp toggle and \"Restore sRGB\""));
+            sb.AppendLine();
+
             sb.AppendLine(Lang.T("【做不到什么】", "[Limitations]"));
             sb.AppendLine(Lang.T("· LUT 不能切 AdobeRGB / P3 / Rec709，那些要靠钳制工具",
                 "· A LUT cannot switch to AdobeRGB / P3 / Rec709; use the clamp tool for that"));
@@ -1926,37 +2162,25 @@ namespace FoxColor
 
             if (exe != null)
             {
-                var run = new ToolStripMenuItem(Lang.T("启动（最小化）", "Start (minimized)"));
-                run.Enabled = !running;
-                run.Click += delegate
-                {
-                    string detail;
-                    bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
-                    _lastAction = ok ? Lang.T("已启动 ", "Started ") + toolName : Lang.T("启动失败", "Start failed");
-                    Log.Write("clamp", _lastAction + " " + detail);
-                    BuildMenu();
-                };
-                root.DropDownItems.Add(run);
+                bool clamped = Icc.IsClamped();
+                var turnOn = new ToolStripMenuItem(Lang.T("开启钳制（sRGB）", "Enable clamp (sRGB)"));
+                turnOn.Enabled = !clamped && !_clampBusy;
+                turnOn.Click += delegate { ToggleClamp(true); };
+                root.DropDownItems.Add(turnOn);
 
-                var gui = new ToolStripMenuItem(Lang.T("打开设置界面", "Open settings UI"));
+                var turnOff = new ToolStripMenuItem(Lang.T("关闭钳制（恢复 sRGB）", "Disable clamp (restore sRGB)"));
+                turnOff.Enabled = clamped && !_clampBusy;
+                turnOff.Click += delegate { ToggleClamp(false); };
+                root.DropDownItems.Add(turnOff);
+                root.DropDownItems.Add(new ToolStripSeparator());
+
+                var gui = new ToolStripMenuItem(Lang.T("高级：打开钳制工具界面", "Advanced: open clamp tool UI"));
                 gui.Click += delegate
                 {
                     try { Process.Start(exe); }
                     catch (Exception ex) { Log.Write("clamp", "gui: " + ex.Message); }
                 };
                 root.DropDownItems.Add(gui);
-
-                var stop = new ToolStripMenuItem(Lang.T("停止", "Stop"));
-                stop.Enabled = running;
-                stop.Click += delegate
-                {
-                    string detail;
-                    bool ok = Clamp.Stop(out detail);
-                    _lastAction = ok ? Lang.T("已停止钳制工具", "Clamp tool stopped") : Lang.T("停止失败", "Stop failed");
-                    Log.Write("clamp", _lastAction + " " + detail);
-                    BuildMenu();
-                };
-                root.DropDownItems.Add(stop);
 
                 var auto = new ToolStripMenuItem(Lang.T("随 FoxColor 启动", "Start with FoxColor"));
                 auto.Checked = Config.ClampAuto;
@@ -2032,6 +2256,21 @@ namespace FoxColor
         {
             _tick++;
             if (_tick % 20 == 0) EnsureClamp();   // 每 60 秒查一次钳制工具
+
+            string cm = _clampMsg;
+            if (cm != null)
+            {
+                _clampMsg = null;
+                _clampBusy = false;
+                _lastAction = cm;
+                Log.Write("clamp", cm);
+                if (_panelClamp != null && !_panelClamp.IsDisposed)
+                {
+                    _panelClamp.Enabled = true;
+                    _panelClamp.Checked = Icc.IsClamped();
+                }
+                BuildMenu();
+            }
 
             string pending = _pending;
             if (pending != null)
@@ -2302,6 +2541,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 

@@ -3,7 +3,7 @@
 Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
 单文件 C#（WinForms），无控制台，托盘常驻；带一个和 True Color 类似的面板窗口。
 
-- 版本：V2.18（2026-12-02）
+- 版本：V2.19（2026-12-02）
 - 版本规则：每次发版 +0.01（2.13 → 2.14 → 2.15 …）
 - 运行目录：`D:\AI\tools\foxcolor`
 - 配置/日志：`%APPDATA%\FoxColor\`
@@ -20,8 +20,8 @@ FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440
 ┌────────┬────────┬────────┬──────────┬──────────┬──────────┬────────┐
 │ 游戏玩家 │ 抗蓝光  │  sRGB  │ AdobeRGB │ Display P3│ 文书处理  │  电影   │
 └────────┴────────┴────────┴──────────┴──────────┴──────────┴────────┘
-☐ 开机自启   ☐ 随 FoxColor 启动钳制   语言：中文
-[重刷 LUT] [颜色管理] [钳制设置] [关于]                          [关闭]
+☑ 开机自启   ☑ 真色域钳制   ☑ 随 FoxColor 启动钳制   语言：中文
+[重刷 LUT] [颜色管理] [恢复 sRGB 默认] [关于]                 [关闭]
 ```
 
 点磁贴即切换，当前档高亮；鼠标悬停有上浮 + 阴影 + 边框渐亮动效；托盘菜单里也有同样 7 档。
@@ -52,10 +52,11 @@ FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440
 |---|---|
 | 面板识别 | EDID 读型号/分辨率/刷新率，显示在托盘 tooltip 和面板 |
 | 开机自启 | HKCU\...\Run，`-minimize` |
+| 钳制开关 | 面板勾选或菜单开关；不用进 msovideo 界面 |
 | 掉 LUT 重刷 | 3 秒看门狗 + 唤醒/解锁/显示变化事件 |
 | 钳制守护 | 每 60 秒检查 msovideo_srgb，没运行就拉起 |
 | 语言 | 中文 / English，立即生效并记住 |
-| 关于 | 用途说明、LUT+钳制原理、能力与限制、**怎么判断我的屏要不要钳**（色域参数、型号参考、GPU/OS 要求） |
+| 关于 | 用途说明、LUT+钳制原理、能力与限制、**怎么判断我的屏要不要钳**、**游戏里要注意** |
 | ICC | 显示当前配置 + 打开 Windows 颜色管理 |
 
 ## 编译
@@ -79,7 +80,7 @@ FoxColor.exe --panel-test         无头验证面板构建
 FoxColor.exe --menu-test          无头验证菜单并导出全文
 FoxColor.exe --about              打印「关于」全文
 FoxColor.exe --autostart on|off   开机自启
-FoxColor.exe --clamp status|on|off  钳制工具检测/启动/停止
+FoxColor.exe --clamp status|on|off  钳制开关（off 会恢复 sRGB 关联）
 FoxColor.exe --clamp-auto on|off  随 FoxColor 启动钳制工具
 FoxColor.exe --preset <id>        钳制工具 preset（none 清空）
 FoxColor.exe --lang zh|en         切换界面语言
@@ -110,6 +111,7 @@ docs/           设计与验证记录
 3. 只对主显示器生效。
 4. ICC 自动关联未实现，用 Windows 颜色管理手动管。
 5. 真钳制依赖第三方 GPLv3 程序，独立进程调用，本仓库不含其代码。
+
 
 
 
