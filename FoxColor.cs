@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.22";   // 每次发版 +0.01
+        public const string Version = "2.23";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -863,7 +863,7 @@ namespace FoxColor
             finally { Native.ReleaseDC(IntPtr.Zero, dc); }
         }
 
-        static bool ApplyRaw(ushort[] ramp)
+        public static bool ApplyRaw(ushort[] ramp)
         {
             IntPtr dc = Native.GetDC(IntPtr.Zero);
             try { return Native.SetDeviceGammaRamp(dc, ramp); }
@@ -2576,7 +2576,51 @@ namespace FoxColor
             ModeDef m = Modes.Get(id);
             ushort[] ramp = Modes.BuildRamp(m, _adj);
             _watchdog = false;
-            bool ok = Gamma.ApplySmooth(ramp, 240);
+            if (Application.MessageLoop)
+                StartAnim(ramp, 220, delegate(bool ok) { FinishApply(id, m, ramp, ok, reason); });
+            else
+                FinishApply(id, m, ramp, Gamma.Apply(ramp), reason);
+        }
+
+        // 用 UI 定时器分步改 LUT：不阻塞消息循环，窗口随每步重绘，不会“闪一下”
+        System.Windows.Forms.Timer _animTimer;
+        ushort[] _animFrom, _animTo;
+        int _animStep, _animSteps;
+        Action<bool> _animDone;
+
+        void StartAnim(ushort[] target, int ms, Action<bool> done)
+        {
+            if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
+            ushort[] from = Gamma.Read();
+            if (from == null) { if (done != null) done(Gamma.Apply(target)); return; }
+            _animFrom = from;
+            _animTo = target;
+            _animStep = 0;
+            _animSteps = Math.Max(2, Math.Min(30, ms / 14));
+            _animDone = done;
+            _animTimer = new System.Windows.Forms.Timer();
+            _animTimer.Interval = 14;
+            _animTimer.Tick += delegate
+            {
+                _animStep++;
+                var cur = new ushort[768];
+                for (int i = 0; i < 768; i++)
+                    cur[i] = (ushort)(_animFrom[i] + (long)(_animTo[i] - _animFrom[i]) * _animStep / _animSteps);
+                Gamma.ApplyRaw(cur);
+                if (_animStep < _animSteps) return;
+                _animTimer.Stop();
+                _animTimer.Dispose();
+                _animTimer = null;
+                Action<bool> d = _animDone;
+                _animDone = null;
+                bool ok = Gamma.Apply(_animTo);
+                if (d != null) d(ok);
+            };
+            _animTimer.Start();
+        }
+
+        void FinishApply(string id, ModeDef m, ushort[] ramp, bool ok, string reason)
+        {
             _expected = (id == "default") ? null : ramp;
             _watchdog = ok;
             if (!ok && id != "default")
@@ -2819,6 +2863,7 @@ namespace FoxColor
             try
             {
                 if (_timer != null) { _timer.Stop(); _timer.Dispose(); }
+                if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
                 _icon.Visible = false;
                 _icon.Dispose();
             }
@@ -2832,6 +2877,7 @@ namespace FoxColor
             try
             {
                 if (_timer != null) { _timer.Stop(); _timer.Dispose(); }
+                if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
                 SystemEvents.PowerModeChanged -= OnPower;
                 SystemEvents.SessionSwitch -= OnSession;
                 SystemEvents.DisplaySettingsChanged -= OnDisplay;
@@ -2938,6 +2984,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
