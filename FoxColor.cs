@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.15";   // 每次发版 +0.01
+        public const string Version = "2.16";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1878,6 +1878,7 @@ namespace FoxColor
 
             _lastAction = "已应用 " + m.Label;
             _icon.Text = Tip();
+            UpdateTiles();
 
             if (reason != "启动" && reason != "手动")
             {
@@ -1990,12 +1991,25 @@ namespace FoxColor
                 int controls = _panelForm == null ? 0 : _panelForm.Controls.Count;
                 int tiles = _panelTiles == null ? 0 : _panelTiles.Count;
                 string size = _panelForm == null ? "?" : (_panelForm.ClientSize.Width + "x" + _panelForm.ClientSize.Height);
+
+                // 高亮跟随测试：切到 movie 再切回 srgb
+                int hl = 0;
+                SelectMode("movie");
+                Application.DoEvents();
+                foreach (Button b in _panelTiles)
+                    if (b.BackColor == Color.FromArgb(232, 240, 254) && (string)b.Tag == "movie") hl++;
+                int hlWrong = 0;
+                foreach (Button b in _panelTiles)
+                    if (b.BackColor == Color.FromArgb(232, 240, 254) && (string)b.Tag != "movie") hlWrong++;
+                SelectMode("srgb");
+                Application.DoEvents();
+
                 var f = _panelForm;
                 _panelForm = null;
                 _panelTiles = null;
                 if (f != null) { f.Close(); f.Dispose(); }
                 return "panel ok controls=" + controls + " tiles=" + tiles + " size=" + size
-                    + " icon=" + Program.IconSource;
+                    + " icon=" + Program.IconSource + " hlMovie=" + hl + " hlWrong=" + hlWrong;
             }
             catch (Exception ex)
             {
@@ -2159,6 +2173,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
