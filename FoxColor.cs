@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.19";   // 每次发版 +0.01
+        public const string Version = "2.20";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -141,7 +141,24 @@ namespace FoxColor
             if (shot != null)
             {
                 var probe = new TrayApp(false, true);
-                Finish(probe.PanelShot(shot));
+                Finish(probe.PanelShot(shot, false));
+                probe.ShutdownForTest();
+                return;
+            }
+
+            string shotAdj = ArgValue(args, "--panel-shot-adj");
+            if (shotAdj != null)
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.PanelShot(shotAdj, true));
+                probe.ShutdownForTest();
+                return;
+            }
+
+            if (Has(args, "--adj-test"))
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.TestAdj());
                 probe.ShutdownForTest();
                 return;
             }
@@ -633,6 +650,35 @@ namespace FoxColor
         public string Short { get { return Lang.En ? ShortEn : ShortZh; } }
     }
 
+    // 每个模式的自定义微调（-100..100）
+    class Adj
+    {
+        public int B, C, G, R, GG, BB, T;
+
+        public bool IsZero
+        {
+            get { return B == 0 && C == 0 && G == 0 && R == 0 && GG == 0 && BB == 0 && T == 0; }
+        }
+
+        public void Reset() { B = C = G = R = GG = BB = T = 0; }
+
+        public string Store()
+        {
+            return B + "," + C + "," + G + "," + R + "," + GG + "," + BB + "," + T;
+        }
+
+        public static Adj Parse(string s)
+        {
+            var a = new Adj();
+            if (string.IsNullOrEmpty(s)) return a;
+            string[] p = s.Split(',');
+            int[] v = new int[7];
+            for (int i = 0; i < 7 && i < p.Length; i++) int.TryParse(p[i].Trim(), out v[i]);
+            a.B = v[0]; a.C = v[1]; a.G = v[2]; a.R = v[3]; a.GG = v[4]; a.BB = v[5]; a.T = v[6];
+            return a;
+        }
+    }
+
     static class Modes
     {
         public static readonly ModeDef[] All = new ModeDef[]
@@ -698,24 +744,48 @@ namespace FoxColor
 
         public static ushort[] BuildRamp(ModeDef m)
         {
-            double[] g = Gains(m.Temp);
+            return BuildRamp(m, null);
+        }
+
+        // 模式基础参数 + 每模式自定义微调
+        public static ushort[] BuildRamp(ModeDef m, Adj a)
+        {
+            int adjB = a == null ? 0 : a.B;
+            int adjC = a == null ? 0 : a.C;
+            int adjG = a == null ? 0 : a.G;
+            int adjR = a == null ? 0 : a.R;
+            int adjGG = a == null ? 0 : a.GG;
+            int adjBB = a == null ? 0 : a.BB;
+            int adjT = a == null ? 0 : a.T;
+
+            double gamma = Math.Max(0.5, m.Gamma + adjG / 100.0 * 0.3);
+            double contrast = Math.Max(0.5, m.Contrast * (1.0 + adjC / 200.0));
+            double brightness = Math.Max(0.3, m.Brightness * (1.0 + adjB / 200.0));
+            int temp = Math.Max(4000, Math.Min(10000, m.Temp + adjT * 20));
+            double[] g = Gains(temp);
+            double[] gain = new double[]
+            {
+                g[0] * (1.0 + adjR / 100.0 * 0.3),
+                g[1] * (1.0 + adjGG / 100.0 * 0.3),
+                g[2] * (1.0 + adjBB / 100.0 * 0.3)
+            };
+
             var ramp = new ushort[768];
             for (int i = 0; i < 256; i++)
             {
                 double x = i / 255.0;
-                if (Math.Abs(m.Gamma - 1.0) > 0.001) x = Math.Pow(x, m.Gamma);
-                x = (x - 0.5) * m.Contrast + 0.5;
-                x *= m.Brightness;
+                if (Math.Abs(gamma - 1.0) > 0.001) x = Math.Pow(x, gamma);
+                x = (x - 0.5) * contrast + 0.5;
+                x *= brightness;
                 if (x < 0) x = 0;
                 if (x > 1) x = 1;
-                ramp[i] = Clamp16(x * g[0]);
-                ramp[256 + i] = Clamp16(x * g[1]);
-                ramp[512 + i] = Clamp16(x * g[2]);
+                ramp[i] = Clamp16(x * gain[0]);
+                ramp[256 + i] = Clamp16(x * gain[1]);
+                ramp[512 + i] = Clamp16(x * gain[2]);
             }
-            // 端点保证不溢出且单调
-            ramp[255] = Clamp16(1.0 * g[0]);
-            ramp[511] = Clamp16(1.0 * g[1]);
-            ramp[767] = Clamp16(1.0 * g[2]);
+            ramp[255] = Clamp16(1.0 * gain[0]);
+            ramp[511] = Clamp16(1.0 * gain[1]);
+            ramp[767] = Clamp16(1.0 * gain[2]);
             return ramp;
         }
 
@@ -765,6 +835,31 @@ namespace FoxColor
             }
             catch { return false; }
             finally { Native.ReleaseDC(IntPtr.Zero, dc); }
+        }
+
+        static bool ApplyRaw(ushort[] ramp)
+        {
+            IntPtr dc = Native.GetDC(IntPtr.Zero);
+            try { return Native.SetDeviceGammaRamp(dc, ramp); }
+            catch { return false; }
+            finally { Native.ReleaseDC(IntPtr.Zero, dc); }
+        }
+
+        // 平滑过渡，避免切档时整屏“闪一下”
+        public static bool ApplySmooth(ushort[] target, int ms)
+        {
+            ushort[] start = Read();
+            if (start == null) return Apply(target);
+            int steps = Math.Max(2, Math.Min(20, ms / 18));
+            for (int s = 1; s <= steps; s++)
+            {
+                var cur = new ushort[768];
+                for (int i = 0; i < 768; i++)
+                    cur[i] = (ushort)(start[i] + (long)(target[i] - start[i]) * s / steps);
+                ApplyRaw(cur);
+                System.Threading.Thread.Sleep(16);
+            }
+            return Apply(target);
         }
 
         public static bool Same(ushort[] a, ushort[] b, int tol)
@@ -1126,6 +1221,19 @@ namespace FoxColor
         {
             get { string v; return Read().TryGetValue("lang", out v) && v == "en" ? "en" : "zh"; }
             set { var m = Read(); m["lang"] = value == "en" ? "en" : "zh"; Write(m); }
+        }
+
+        public static string AdjFor(string mode)
+        {
+            string v;
+            return Read().TryGetValue("adj_" + mode, out v) ? v : "";
+        }
+
+        public static void SetAdj(string mode, Adj a)
+        {
+            var m = Read();
+            m["adj_" + mode] = a.Store();
+            Write(m);
         }
     }
 
@@ -1492,6 +1600,9 @@ namespace FoxColor
         ContextMenuStrip _menu;
         System.Windows.Forms.Timer _timer;
         string _mode;
+        Adj _adj = new Adj();
+        bool _loadingAdj;
+        System.Windows.Forms.Timer _adjTimer;
         ushort[] _expected;
         PanelInfo _panel;
         int _reapplies;
@@ -1515,6 +1626,7 @@ namespace FoxColor
             Icc.InitDevice();
             Icc.MonitorId = _panel.Manufacturer + _panel.ProductCode.ToString("X4");
             _mode = LoadState();
+            _adj = Adj.Parse(Config.AdjFor(_mode));
 
             _icon = new NotifyIcon();
             _icon.Icon = Program.AppIcon(16);
@@ -1723,6 +1835,11 @@ namespace FoxColor
 
         int S(int v) { return (int)Math.Round(v * _uiScale); }
 
+        TrackBar _tbB, _tbC, _tbG, _tbR, _tbGG, _tbBB, _tbT;
+        Label _lbB, _lbC, _lbG, _lbR, _lbGG, _lbBB, _lbT;
+        Panel _adjPanel;
+        Label _hintLabel;
+
         void ShowPanel()
         {
             if (_panelForm != null && !_panelForm.IsDisposed) { _panelForm.Activate(); return; }
@@ -1742,29 +1859,118 @@ namespace FoxColor
             }
             catch { _uiScale = 1f; }
 
-            f.ClientSize = new Size(S(780), S(330));
+            f.ClientSize = new Size(S(780), S(270));
             try { f.Font = new Font("Microsoft YaHei UI", 9F); } catch { }
 
+            var body = new Panel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Color.White;
+            f.Controls.Add(body);
+
+            var menu = new MenuStrip();
+            menu.Dock = DockStyle.Top;
+            menu.BackColor = Color.White;
+            menu.Font = f.Font;
+            f.Controls.Add(menu);
+
+            // ---- 菜单栏 ----
+            var mMode = new ToolStripMenuItem(Lang.T("模式", "Mode"));
+            for (int i = 0; i < Modes.All.Length; i++)
+            {
+                ModeDef md = Modes.All[i];
+                if (md.Id == "default") continue;
+                var mi = new ToolStripMenuItem(md.Label);
+                mi.Checked = (_mode == md.Id);
+                string id = md.Id;
+                mi.Click += delegate { SelectMode(id); };
+                mMode.DropDownItems.Add(mi);
+            }
+            mMode.DropDownItems.Add(new ToolStripSeparator());
+            var mReset = new ToolStripMenuItem(Lang.T("恢复默认（清 LUT）", "Reset (clear LUT)"));
+            mReset.Click += delegate { SelectMode("default"); };
+            mMode.DropDownItems.Add(mReset);
+            menu.Items.Add(mMode);
+
+            var mClamp = new ToolStripMenuItem(Lang.T("钳制", "Clamp"));
+            var mcOn = new ToolStripMenuItem(Lang.T("开启（sRGB）", "Enable (sRGB)"));
+            mcOn.Enabled = !Icc.IsClamped() && !_clampBusy;
+            mcOn.Click += delegate { ToggleClamp(true); };
+            mClamp.DropDownItems.Add(mcOn);
+            var mcOff = new ToolStripMenuItem(Lang.T("关闭（恢复 sRGB）", "Disable (restore sRGB)"));
+            mcOff.Enabled = Icc.IsClamped() && !_clampBusy;
+            mcOff.Click += delegate { ToggleClamp(false); };
+            mClamp.DropDownItems.Add(mcOff);
+            mClamp.DropDownItems.Add(new ToolStripSeparator());
+            var mcAuto = new ToolStripMenuItem(Lang.T("随 FoxColor 启动", "Start with FoxColor"));
+            mcAuto.Checked = Config.ClampAuto;
+            mcAuto.Click += delegate
+            {
+                Config.ClampAuto = !Config.ClampAuto;
+                BuildMenu();
+            };
+            mClamp.DropDownItems.Add(mcAuto);
+            menu.Items.Add(mClamp);
+
+            var mSet = new ToolStripMenuItem(Lang.T("设置", "Settings"));
+            var msAuto = new ToolStripMenuItem(Lang.T("开机自启", "Start at login"));
+            msAuto.Checked = Autostart.IsOn();
+            msAuto.Click += delegate
+            {
+                Autostart.Set(!Autostart.IsOn());
+            };
+            mSet.DropDownItems.Add(msAuto);
+            var msLang = new ToolStripMenuItem(Lang.T("语言", "Language"));
+            var msZh = new ToolStripMenuItem("中文");
+            msZh.Checked = !Lang.En;
+            msZh.Click += delegate { SetLanguage("zh"); f.Close(); ShowPanel(); };
+            var msEn = new ToolStripMenuItem("English");
+            msEn.Checked = Lang.En;
+            msEn.Click += delegate { SetLanguage("en"); f.Close(); ShowPanel(); };
+            msLang.DropDownItems.Add(msZh);
+            msLang.DropDownItems.Add(msEn);
+            mSet.DropDownItems.Add(msLang);
+            mSet.DropDownItems.Add(new ToolStripSeparator());
+            var msRe = new ToolStripMenuItem(Lang.T("重刷 LUT", "Reapply LUT"));
+            msRe.Click += delegate { ApplyMode(_mode, "手动"); };
+            mSet.DropDownItems.Add(msRe);
+            var msCm = new ToolStripMenuItem(Lang.T("颜色管理", "Color management"));
+            msCm.Click += delegate
+            {
+                string d;
+                Icc.OpenColorManagement(out d);
+                Log.Write("icc", d);
+            };
+            mSet.DropDownItems.Add(msCm);
+            menu.Items.Add(mSet);
+
+            var mHelp = new ToolStripMenuItem(Lang.T("帮助", "Help"));
+            var mAbout = new ToolStripMenuItem(Lang.T("关于 FoxColor", "About FoxColor"));
+            mAbout.Click += delegate { ShowAbout(); };
+            mHelp.DropDownItems.Add(mAbout);
+            menu.Items.Add(mHelp);
+
+            // ---- 标题 ----
             var title = new Label();
             title.Text = "FoxColor";
             title.Font = new Font(f.Font.FontFamily, 16F, FontStyle.Bold);
-            title.SetBounds(S(20), S(8), S(260), S(34));
-            f.Controls.Add(title);
+            title.SetBounds(S(20), S(6), S(260), S(34));
+            body.Controls.Add(title);
 
             var ver = new Label();
             ver.Text = "V" + Program.Version;
             ver.ForeColor = Color.Gray;
-            ver.SetBounds(S(20), S(44), S(62), S(18));
-            f.Controls.Add(ver);
+            ver.SetBounds(S(20), S(42), S(62), S(18));
+            body.Controls.Add(ver);
 
             string sub = (_panel == null) ? "" : (_panel.Manufacturer + " " + _panel.Model + "   "
                 + _panel.Resolution() + " " + _panel.CurRefresh + "Hz");
             var info = new Label();
             info.Text = sub + "     ICC: " + Icc.CurrentName();
             info.ForeColor = Color.FromArgb(90, 96, 106);
-            info.SetBounds(S(84), S(44), S(690), S(18));
-            f.Controls.Add(info);
+            info.SetBounds(S(84), S(42), S(690), S(18));
+            body.Controls.Add(info);
 
+            // ---- 磁贴 ----
             _panelTiles = new List<TileControl>();
             int tileW = S(98), tileH = S(110), gap = S(8), x0 = S(20);
             for (int i = 0; i < Modes.All.Length; i++)
@@ -1777,98 +1983,185 @@ namespace FoxColor
                 t.Caption = m.Label;
                 t.Icon = Glyph(m.Id, S(36));
                 t.Font = f.Font;
-                t.SetBounds(x0 + idx * (tileW + gap), S(70), tileW, tileH);
+                t.SetBounds(x0 + idx * (tileW + gap), S(68), tileW, tileH);
                 string id = m.Id;
                 t.Click += delegate { SelectMode(id); };
-                f.Controls.Add(t);
+                body.Controls.Add(t);
                 _panelTiles.Add(t);
             }
 
-            var auto = new CheckBox();
-            auto.Text = Lang.T("开机自启", "Start at login");
-            auto.Checked = Autostart.IsOn();
-            auto.SetBounds(S(20), S(192), S(160), S(24));
-            auto.CheckedChanged += delegate
+            // ---- 按钮行 ----
+            int by = S(190);
+            var adjBtn = PanelButton(Lang.T("自定义调色", "Custom tuning"), S(20), by, S(120));
+            adjBtn.Click += delegate
             {
-                bool ok = Autostart.Set(auto.Checked);
-                Log.Write("autostart", "panel=" + auto.Checked + " ok=" + ok);
+                bool show = !(_adjPanel != null && _adjPanel.Visible);
+                if (_adjPanel != null) _adjPanel.Visible = show;
+                f.ClientSize = new Size(S(780), S(270) + (show ? S(200) : 0));
+                if (_hintLabel != null) _hintLabel.Top = show ? S(424) : S(232);
             };
-            f.Controls.Add(auto);
+            body.Controls.Add(adjBtn);
 
-            _panelClamp = new CheckBox();
-            _panelClamp.Text = Lang.T("真色域钳制", "Gamut clamp");
-            _panelClamp.Checked = Icc.IsClamped();
-            _panelClamp.SetBounds(S(195), S(192), S(140), S(24));
-            _panelClamp.CheckedChanged += delegate
-            {
-                if (_clampBusy) return;
-                ToggleClamp(_panelClamp.Checked);
-            };
-            f.Controls.Add(_panelClamp);
+            var best = PanelButton(Lang.T("恢复最佳设置", "Restore best"), S(150), by, S(150));
+            best.Click += delegate { RestoreBest(); };
+            body.Controls.Add(best);
 
-            var clampAuto = new CheckBox();
-            clampAuto.Text = Lang.T("随 FoxColor 启动钳制", "Start clamp with FoxColor");
-            clampAuto.Checked = Config.ClampAuto;
-            clampAuto.SetBounds(S(345), S(192), S(190), S(24));
-            clampAuto.CheckedChanged += delegate { Config.ClampAuto = clampAuto.Checked; };
-            f.Controls.Add(clampAuto);
-
-            var langBtn = new Button();
-            langBtn.Text = Lang.T("语言：中文", "Language: English");
-            langBtn.FlatStyle = FlatStyle.Flat;
-            langBtn.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
-            langBtn.SetBounds(S(545), S(189), S(150), S(28));
-            langBtn.Click += delegate
-            {
-                SetLanguage(Lang.En ? "zh" : "en");
-                f.Close();
-                ShowPanel();
-            };
-            f.Controls.Add(langBtn);
-
-            int by = S(232);
-            var reapply = PanelButton(Lang.T("重刷 LUT", "Reapply LUT"), S(20), by, S(130));
+            var reapply = PanelButton(Lang.T("重刷 LUT", "Reapply LUT"), S(310), by, S(110));
             reapply.Click += delegate { ApplyMode(_mode, "手动"); };
-            f.Controls.Add(reapply);
+            body.Controls.Add(reapply);
 
-            var cm = PanelButton(Lang.T("颜色管理", "Color management"), S(165), by, S(150));
+            var cm = PanelButton(Lang.T("颜色管理", "Color management"), S(430), by, S(130));
             cm.Click += delegate
             {
                 string d;
                 Icc.OpenColorManagement(out d);
                 Log.Write("icc", d);
             };
-            f.Controls.Add(cm);
+            body.Controls.Add(cm);
 
-            var restore = PanelButton(Lang.T("恢复 sRGB 默认", "Restore sRGB"), S(330), by, S(150));
-            restore.Click += delegate
-            {
-                if (_clampBusy) return;
-                ToggleClamp(false);
-            };
-            f.Controls.Add(restore);
-
-            var about = PanelButton(Lang.T("关于", "About"), S(495), by, S(100));
+            var about = PanelButton(Lang.T("关于", "About"), S(570), by, S(80));
             about.Click += delegate { ShowAbout(); };
-            f.Controls.Add(about);
+            body.Controls.Add(about);
 
             var close = PanelButton(Lang.T("关闭", "Close"), S(660), by, S(100));
             close.Click += delegate { f.Close(); };
-            f.Controls.Add(close);
+            body.Controls.Add(close);
 
-            var hint = new Label();
-            hint.Text = Lang.T("钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
+            // ---- 自定义调色面板 ----
+            _adjPanel = new Panel();
+            _adjPanel.BackColor = Color.FromArgb(248, 250, 253);
+            _adjPanel.SetBounds(S(20), S(232), S(740), S(186));
+            _adjPanel.Visible = false;
+            body.Controls.Add(_adjPanel);
+
+            _tbB = MakeSlider(_adjPanel, Lang.T("亮度", "Brightness"), 10, 6, _adj.B, out _lbB,
+                delegate(int v) { _adj.B = v; });
+            _tbC = MakeSlider(_adjPanel, Lang.T("对比", "Contrast"), 10, 42, _adj.C, out _lbC,
+                delegate(int v) { _adj.C = v; });
+            _tbG = MakeSlider(_adjPanel, Lang.T("伽玛", "Gamma"), 10, 78, _adj.G, out _lbG,
+                delegate(int v) { _adj.G = v; });
+            _tbR = MakeSlider(_adjPanel, Lang.T("红色", "Red"), 10, 114, _adj.R, out _lbR,
+                delegate(int v) { _adj.R = v; });
+
+            _tbGG = MakeSlider(_adjPanel, Lang.T("绿色", "Green"), 390, 6, _adj.GG, out _lbGG,
+                delegate(int v) { _adj.GG = v; });
+            _tbBB = MakeSlider(_adjPanel, Lang.T("蓝色", "Blue"), 390, 42, _adj.BB, out _lbBB,
+                delegate(int v) { _adj.BB = v; });
+            _tbT = MakeSlider(_adjPanel, Lang.T("色温", "Temp"), 390, 78, _adj.T, out _lbT,
+                delegate(int v) { _adj.T = v; });
+
+            var adjReset = PanelButton(Lang.T("重置本模式", "Reset this mode"), S(390), S(132), S(150));
+            adjReset.Click += delegate
+            {
+                _adj.Reset();
+                LoadAdjSliders();
+                ApplyAdj();
+            };
+            _adjPanel.Controls.Add(adjReset);
+
+            // ---- 底部提示 ----
+            _hintLabel = new Label();
+            _hintLabel.Text = Lang.T("钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
                 "No need to touch the clamp tool; toggle it here. LUT handles gamma/white point only.");
-            hint.ForeColor = Color.Gray;
-            hint.SetBounds(S(20), S(286), S(740), S(20));
-            f.Controls.Add(hint);
+            _hintLabel.ForeColor = Color.Gray;
+            _hintLabel.SetBounds(S(20), S(232), S(740), S(20));
+            body.Controls.Add(_hintLabel);
 
-            f.FormClosed += delegate { _panelForm = null; _panelTiles = null; _panelClamp = null; };
+            f.FormClosed += delegate
+            {
+                _panelForm = null;
+                _panelTiles = null;
+                _panelClamp = null;
+                _adjPanel = null;
+                _hintLabel = null;
+                _tbB = _tbC = _tbG = _tbR = _tbGG = _tbBB = _tbT = null;
+            };
             UpdateTiles();
+            LoadAdjSliders();
             f.Show();
             f.Activate();
         }
 
+        TrackBar MakeSlider(Panel parent, string text, int x, int y, int value, out Label val, Action<int> onChange)
+        {
+            var lbl = new Label();
+            lbl.Text = text;
+            lbl.SetBounds(S(x), S(y + 8), S(56), S(20));
+            parent.Controls.Add(lbl);
+
+            var tb = new TrackBar();
+            tb.Minimum = -100;
+            tb.Maximum = 100;
+            tb.TickStyle = TickStyle.None;
+            tb.SmallChange = 1;
+            tb.LargeChange = 10;
+            tb.SetBounds(S(x + 58), S(y), S(220), S(30));
+            tb.Value = Math.Max(-100, Math.Min(100, value));
+            parent.Controls.Add(tb);
+
+            var valueLabel = new Label();
+            valueLabel.Text = tb.Value.ToString();
+            valueLabel.TextAlign = ContentAlignment.MiddleRight;
+            valueLabel.SetBounds(S(x + 282), S(y + 8), S(40), S(20));
+            parent.Controls.Add(valueLabel);
+            val = valueLabel;
+
+            tb.ValueChanged += delegate
+            {
+                valueLabel.Text = tb.Value.ToString();
+                if (_loadingAdj) return;
+                onChange(tb.Value);
+                if (_adjTimer == null)
+                {
+                    _adjTimer = new System.Windows.Forms.Timer();
+                    _adjTimer.Interval = 180;
+                    _adjTimer.Tick += delegate { _adjTimer.Stop(); ApplyAdj(); };
+                }
+                _adjTimer.Stop();
+                _adjTimer.Start();
+            };
+            return tb;
+        }
+
+        void LoadAdjSliders()
+        {
+            if (_tbB == null) return;
+            _loadingAdj = true;
+            _tbB.Value = _adj.B;
+            _tbC.Value = _adj.C;
+            _tbG.Value = _adj.G;
+            _tbR.Value = _adj.R;
+            _tbGG.Value = _adj.GG;
+            _tbBB.Value = _adj.BB;
+            _tbT.Value = _adj.T;
+            _loadingAdj = false;
+        }
+
+        void ApplyAdj()
+        {
+            if (_loadingAdj) return;
+            ushort[] ramp = Modes.BuildRamp(Modes.Get(_mode), _adj);
+            Gamma.Apply(ramp);
+            _expected = ramp;
+            Config.SetAdj(_mode, _adj);
+            Log.Write("adj", _mode + " " + _adj.Store());
+        }
+
+        void RestoreBest()
+        {
+            for (int i = 0; i < Modes.All.Length; i++)
+                Config.SetAdj(Modes.All[i].Id, new Adj());
+            _adj = new Adj();
+            _mode = "srgb";
+            Config.ClampAuto = true;
+            ApplyMode("srgb", "手动");
+            SaveState();
+            LoadAdjSliders();
+            UpdateTiles();
+            BuildMenu();
+            ToggleClamp(true);
+            _lastAction = Lang.T("已恢复最佳设置（sRGB + 钳制）", "Restored best settings (sRGB + clamp)");
+        }
         Button PanelButton(string text, int x, int y, int w)
         {
             var b = new Button();
@@ -1883,9 +2176,11 @@ namespace FoxColor
         void SelectMode(string id)
         {
             _mode = id;
+            _adj = Adj.Parse(Config.AdjFor(id));
             ApplyMode(id, "手动");
             SaveState();
             BuildMenu();
+            LoadAdjSliders();
         }
 
         void UpdateTiles()
@@ -2027,6 +2322,10 @@ namespace FoxColor
                 "· Start at login; re-applies the LUT after sleep or unlock"));
             sb.AppendLine(Lang.T("· 托盘可切中文 / English",
                 "· Chinese / English UI"));
+            sb.AppendLine(Lang.T("· 每个模式可自定义：亮度 / 对比 / 伽马 / RGB / 色温（面板「自定义调色」）",
+                "· Per-mode custom tuning: brightness / contrast / gamma / RGB / temperature"));
+            sb.AppendLine(Lang.T("· 一键「恢复最佳设置」= sRGB + 开钳制 + 清掉所有微调",
+                "· One-click \"Restore best\" = sRGB + clamp on + clear all tuning"));
             sb.AppendLine();
             sb.AppendLine(Lang.T("【怎么知道我的屏要不要钳】", "[Does my display benefit?]"));
             sb.AppendLine(Lang.T("· 看商品页/参数里的“色域”：", "· Check the panel specs for the color gamut:"));
@@ -2220,9 +2519,10 @@ namespace FoxColor
         void ApplyMode(string id, string reason)
         {
             ModeDef m = Modes.Get(id);
-            ushort[] ramp = Modes.BuildRamp(m);
-            bool ok = Gamma.Apply(ramp);
-            _expected = (id == "default" || id == "wide") ? null : ramp;
+            ushort[] ramp = Modes.BuildRamp(m, _adj);
+            _watchdog = false;
+            bool ok = Gamma.ApplySmooth(ramp, 140);
+            _expected = (id == "default") ? null : ramp;
             _watchdog = ok;
             if (!ok && id != "default")
                 Log.Write("lut", "回读不一致，暂停自动重刷 mode=" + id + " reason=" + reason);
@@ -2325,9 +2625,44 @@ namespace FoxColor
 
         public string PanelShot(string path)
         {
+            return PanelShot(path, false);
+        }
+
+        public string TestAdj()
+        {
+            try
+            {
+                string mode = _mode;
+                var keep = Adj.Parse(Config.AdjFor(mode));
+                _adj = new Adj();
+                _adj.B = 20;
+                _adj.R = 15;
+                _adj.T = 10;
+                ApplyAdj();
+                int diff = Gamma.MaxDiff(Gamma.Read(), Modes.BuildRamp(Modes.Get(mode), _adj));
+                string cfg = Config.AdjFor(mode);
+                _adj = keep;
+                ApplyAdj();
+                Config.SetAdj(mode, keep);
+                return "adj ok maxdiff=" + diff + " cfg=" + cfg + " restored=" + Config.AdjFor(mode);
+            }
+            catch (Exception ex)
+            {
+                return "adj FAIL " + ex.GetType().Name + ": " + ex.Message;
+            }
+        }
+
+        public string PanelShot(string path, bool showAdj)
+        {
             try
             {
                 ShowPanel();
+                if (showAdj && _adjPanel != null)
+                {
+                    _adjPanel.Visible = true;
+                    _panelForm.ClientSize = new Size(S(780), S(470));
+                    if (_hintLabel != null) _hintLabel.Top = S(424);
+                }
                 // 让第二个磁贴进入悬停态，截图里能看到动效
                 if (_panelTiles != null && _panelTiles.Count > 1) _panelTiles[1].HoverPreview = 1f;
                 Application.DoEvents();
@@ -2541,6 +2876,9 @@ namespace FoxColor
         }
     }
 }
+
+
+
 
 
 

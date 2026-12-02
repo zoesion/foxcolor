@@ -3,7 +3,7 @@
 Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
 单文件 C#（WinForms），无控制台，托盘常驻；带一个和 True Color 类似的面板窗口。
 
-- 版本：V2.19（2026-12-02）
+- 版本：V2.20（2026-12-02）
 - 版本规则：每次发版 +0.01（2.13 → 2.14 → 2.15 …）
 - 运行目录：`D:\AI\tools\foxcolor`
 - 配置/日志：`%APPDATA%\FoxColor\`
@@ -13,7 +13,13 @@ Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
 
 ## 面板（双击托盘图标打开）
 
+菜单栏：模式 / 钳制 / 设置 / 帮助；磁贴下方可展开「自定义调色」。
+
 ![panel](docs/panel.png)
+
+展开自定义调色：
+
+![custom](docs/panel-adj.png)
 
 ```
 FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440 240Hz
@@ -21,7 +27,7 @@ FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440
 │ 游戏玩家 │ 抗蓝光  │  sRGB  │ AdobeRGB │ Display P3│ 文书处理  │  电影   │
 └────────┴────────┴────────┴──────────┴──────────┴──────────┴────────┘
 ☑ 开机自启   ☑ 真色域钳制   ☑ 随 FoxColor 启动钳制   语言：中文
-[重刷 LUT] [颜色管理] [恢复 sRGB 默认] [关于]                 [关闭]
+[自定义调色] [恢复最佳设置] [重刷 LUT] [颜色管理] [关于] [关闭]
 ```
 
 点磁贴即切换，当前档高亮；鼠标悬停有上浮 + 阴影 + 边框渐亮动效；托盘菜单里也有同样 7 档。
@@ -52,7 +58,9 @@ FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440
 |---|---|
 | 面板识别 | EDID 读型号/分辨率/刷新率，显示在托盘 tooltip 和面板 |
 | 开机自启 | HKCU\...\Run，`-minimize` |
-| 钳制开关 | 面板勾选或菜单开关；不用进 msovideo 界面 |
+| 钳制开关 | 面板/菜单开关；不用进 msovideo 界面 |
+| 自定义调色 | 每个模式单独调 亮度/对比/伽马/RGB/色温，记住；
+| 恢复最佳设置 | sRGB + 开钳制 + 清掉所有微调 |
 | 掉 LUT 重刷 | 3 秒看门狗 + 唤醒/解锁/显示变化事件 |
 | 钳制守护 | 每 60 秒检查 msovideo_srgb，没运行就拉起 |
 | 语言 | 中文 / English，立即生效并记住 |
@@ -77,6 +85,9 @@ FoxColor.exe                      托盘常驻
 FoxColor.exe -minimize            同上（自启用）
 FoxColor.exe --diag               自检，写 diag.txt
 FoxColor.exe --panel-test         无头验证面板构建
+FoxColor.exe --panel-shot <png>   面板截图
+FoxColor.exe --panel-shot-adj <png>  展开调色面板截图
+FoxColor.exe --adj-test           验证自定义调色应用/持久化
 FoxColor.exe --menu-test          无头验证菜单并导出全文
 FoxColor.exe --about              打印「关于」全文
 FoxColor.exe --autostart on|off   开机自启
@@ -111,6 +122,7 @@ docs/           设计与验证记录
 3. 只对主显示器生效。
 4. ICC 自动关联未实现，用 Windows 颜色管理手动管。
 5. 真钳制依赖第三方 GPLv3 程序，独立进程调用，本仓库不含其代码。
+
 
 
 
