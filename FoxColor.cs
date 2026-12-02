@@ -1,4 +1,4 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.16";   // 每次发版 +0.01
+        public const string Version = "2.17";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1177,6 +1177,123 @@ namespace FoxColor
         }
     }
 
+    // ---------------- 面板磁贴（悬停动画 + 选中态） ----------------
+
+    class TileControl : Control
+    {
+        public string ModeId = "";
+        public string Caption = "";
+        public Image Icon;
+        public bool Selected;
+
+        float _hover;
+        bool _hovering;
+        readonly System.Windows.Forms.Timer _anim;
+
+        static readonly Color Accent = Color.FromArgb(41, 121, 255);
+        static readonly Color BaseBorder = Color.FromArgb(220, 224, 230);
+        static readonly Color HoverBg = Color.FromArgb(241, 247, 255);
+        static readonly Color SelBg = Color.FromArgb(232, 240, 254);
+
+        public TileControl()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+            _anim = new System.Windows.Forms.Timer();
+            _anim.Interval = 15;
+            _anim.Tick += delegate
+            {
+                float target = _hovering ? 1f : 0f;
+                float d = target - _hover;
+                if (Math.Abs(d) < 0.02f) { _hover = target; _anim.Stop(); }
+                else _hover += Math.Sign(d) * 0.12f;
+                Invalidate();
+            };
+        }
+
+        public float HoverPreview
+        {
+            set { _hover = Math.Max(0f, Math.Min(1f, value)); _hovering = value > 0; Invalidate(); }
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hovering = true; _anim.Start(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hovering = false; _anim.Start(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { _hover = 0.55f; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            _hovering = ClientRectangle.Contains(e.Location);
+            _anim.Start();
+            base.OnMouseUp(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.White);
+
+            int lift = (int)Math.Round(_hover * 3);
+            var r = new Rectangle(1, 1 - lift, Width - 3, Height - 3);
+            const int rad = 10;
+
+            if (_hover > 0.01f)
+            {
+                int a = (int)(34 * _hover);
+                using (var sh = new SolidBrush(Color.FromArgb(a, 90, 110, 150)))
+                using (var p = RoundRect(new Rectangle(r.X + 1, r.Y + 3, r.Width, r.Height), rad))
+                    g.FillPath(sh, p);
+            }
+
+            Color bg = Selected ? SelBg : Blend(Color.White, HoverBg, _hover);
+            if (Selected && _hover > 0) bg = Blend(SelBg, HoverBg, _hover * 0.6f);
+            using (var p = RoundRect(r, rad))
+            using (var b = new SolidBrush(bg))
+                g.FillPath(b, p);
+
+            Color bc = Selected ? Accent : Blend(BaseBorder, Color.FromArgb(130, 175, 255), _hover);
+            float bw = Selected ? 2f : 1f + _hover * 0.6f;
+            using (var p = RoundRect(r, rad))
+            using (var pen = new Pen(bc, bw))
+                g.DrawPath(pen, p);
+
+            int iconH = 0;
+            if (Icon != null)
+            {
+                iconH = Icon.Height;
+                g.DrawImage(Icon, (Width - Icon.Width) / 2, 13 - lift, Icon.Width, Icon.Height);
+            }
+
+            var textRect = new Rectangle(4, 13 - lift + iconH + 4, Width - 8,
+                Height - (13 - lift + iconH + 4) - 8);
+            Color tc = Selected ? Color.FromArgb(24, 60, 140) : Color.FromArgb(40, 46, 60);
+            TextRenderer.DrawText(g, Caption, Font, textRect, tc,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top |
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+
+        static Color Blend(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            var p = new GraphicsPath();
+            int d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
     // ---------------- 托盘应用 ----------------
 
     class TrayApp : ApplicationContext
@@ -1406,7 +1523,7 @@ namespace FoxColor
         // ---------------- 面板窗口 ----------------
 
         Form _panelForm;
-        List<Button> _panelTiles;
+        List<TileControl> _panelTiles;
 
         float _uiScale = 1f;
 
@@ -1454,30 +1571,23 @@ namespace FoxColor
             info.SetBounds(S(84), S(44), S(690), S(18));
             f.Controls.Add(info);
 
-            _panelTiles = new List<Button>();
+            _panelTiles = new List<TileControl>();
             int tileW = S(98), tileH = S(110), gap = S(8), x0 = S(20);
             for (int i = 0; i < Modes.All.Length; i++)
             {
                 ModeDef m = Modes.All[i];
                 if (m.Id == "default") continue;
                 int idx = _panelTiles.Count;
-                var b = new Button();
-                b.FlatStyle = FlatStyle.Flat;
-                b.FlatAppearance.BorderSize = 1;
-                b.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
-                b.BackColor = Color.White;
-                b.Image = Glyph(m.Id, S(36));
-                b.Text = m.Label;
-                b.Tag = m.Id;
-                b.TextImageRelation = TextImageRelation.ImageAboveText;
-                b.TextAlign = ContentAlignment.BottomCenter;
-                b.ImageAlign = ContentAlignment.TopCenter;
-                b.Padding = new Padding(0, S(6), 0, S(2));
-                b.SetBounds(x0 + idx * (tileW + gap), S(70), tileW, tileH);
+                var t = new TileControl();
+                t.ModeId = m.Id;
+                t.Caption = m.Label;
+                t.Icon = Glyph(m.Id, S(36));
+                t.Font = f.Font;
+                t.SetBounds(x0 + idx * (tileW + gap), S(70), tileW, tileH);
                 string id = m.Id;
-                b.Click += delegate { SelectMode(id); };
-                f.Controls.Add(b);
-                _panelTiles.Add(b);
+                t.Click += delegate { SelectMode(id); };
+                f.Controls.Add(t);
+                _panelTiles.Add(t);
             }
 
             var auto = new CheckBox();
@@ -1577,12 +1687,10 @@ namespace FoxColor
         void UpdateTiles()
         {
             if (_panelTiles == null) return;
-            foreach (Button b in _panelTiles)
+            foreach (TileControl t in _panelTiles)
             {
-                bool on = (string)b.Tag == _mode;
-                b.BackColor = on ? Color.FromArgb(232, 240, 254) : Color.White;
-                b.FlatAppearance.BorderColor = on ? Color.FromArgb(41, 121, 255) : Color.FromArgb(220, 224, 230);
-                b.FlatAppearance.BorderSize = on ? 2 : 1;
+                t.Selected = (t.ModeId == _mode);
+                t.Invalidate();
             }
         }
 
@@ -1680,16 +1788,16 @@ namespace FoxColor
                 "MSI True Color does not recognize it, so this tool restores a correct picture."));
             sb.AppendLine();
             sb.AppendLine(Lang.T("【怎么调】", "[How it works]"));
-            sb.AppendLine(Lang.T("1) LUT 模式：改显卡 gamma ramp，调 gamma / 色温 / 亮度 / 对比，共 8 档。",
-                "1) LUT modes: adjust the GPU gamma ramp (gamma, white point, brightness, contrast), 8 presets."));
+            sb.AppendLine(Lang.T("1) LUT 模式：改显卡 gamma ramp，调 gamma / 色温 / 亮度 / 对比，共 7 档。",
+                "1) LUT modes: adjust the GPU gamma ramp (gamma, white point, brightness, contrast), 7 presets."));
             sb.AppendLine(Lang.T("2) 色域钳制：LUT 改不了色域，交给 msovideo_srgb（MHC2 硬件校色管线）把广色域钳到 sRGB。",
                 "2) Gamut clamp: a LUT cannot change gamut, so msovideo_srgb clamps it to sRGB via MHC2."));
             sb.AppendLine(Lang.T("3) 看门狗：每 3 秒回读 LUT，驱动重置/唤醒后自动补；钳制工具每 60 秒检查一次。",
                 "3) Watchdog: re-reads the LUT every 3s and restores it after driver resets or wake-up."));
             sb.AppendLine();
             sb.AppendLine(Lang.T("【能做什么】", "[What it does]"));
-            sb.AppendLine(Lang.T("· 8 档模式：sRGB / 广色域 / 暖色 / 冷色 / 护眼 / 游戏 / 电影 / 办公",
-                "· 8 modes: sRGB / Wide / Warm / Cool / Eye care / Game / Movie / Office"));
+            sb.AppendLine(Lang.T("· 7 档模式：游戏玩家 / 抗蓝光 / sRGB / AdobeRGB / Display P3 / 文书处理 / 电影",
+                "· 7 modes: Gamer / Anti-Blue / sRGB / AdobeRGB / Display P3 / Office / Movie"));
             sb.AppendLine(Lang.T("· 面板识别，型号和分辨率显示在托盘",
                 "· Panel identification shown in the tray tooltip"));
             sb.AppendLine(Lang.T("· 开机自启，睡醒/解锁后自动重刷 LUT",
@@ -1697,6 +1805,21 @@ namespace FoxColor
             sb.AppendLine(Lang.T("· 托盘可切中文 / English",
                 "· Chinese / English UI"));
             sb.AppendLine();
+            sb.AppendLine(Lang.T("【支持的显示屏】", "[Supported displays]"));
+            sb.AppendLine(Lang.T("· LUT 档（游戏玩家 / 抗蓝光 / 文书处理 / 电影等）：任何 Windows 显示器都能用，不挑型号。",
+                "· LUT modes (Gamer / Anti-Blue / Office / Movie...): work on any Windows display."));
+            sb.AppendLine(Lang.T("· 真色域钳制（sRGB / AdobeRGB / Display P3）：与面板型号无关，看显卡和系统——",
+                "· Gamut clamp (sRGB / AdobeRGB / Display P3): independent of panel model; needs a supported GPU/OS:"));
+            sb.AppendLine(Lang.T("  NVIDIA GTX 10xx+ / AMD RX 400+ 或 Ryzen 核显 / Intel 10 代核显+，Windows 10 2004+。",
+                "  NVIDIA GTX 10xx+, AMD RX 400+/Ryzen iGPU, Intel 10th-gen iGPU+, Windows 10 2004+."));
+            sb.AppendLine(Lang.T("· 本机已验证：BOE NE173QHM-NZ2（17.1\"，2560×1440 240Hz，广色域约 136% sRGB），RTX 3080 Ti Laptop，驱动 621.14。",
+                "· Verified here: BOE NE173QHM-NZ2 (17.1\", 2560x1440 240Hz, ~136% sRGB), RTX 3080 Ti Laptop, driver 621.14."));
+            sb.AppendLine(Lang.T("· 同系列参考：BOE NE156QHM / NE173QHM 系列，MSI GE76/GP76 常见广色域面板；不同批次以 EDID 实读为准。",
+                "· Same family: BOE NE156QHM / NE173QHM series and common wide-gamut panels on MSI GE76/GP76; trust the EDID readout."));
+            sb.AppendLine(Lang.T("· 面板型号不影响功能：只决定色域大小和观感，工具按 EDID 显示，不写死型号。",
+                "· Panel model does not change features; it only affects gamut and look. The tool reads EDID, never hardcodes a model."));
+            sb.AppendLine();
+
             sb.AppendLine(Lang.T("【做不到什么】", "[Limitations]"));
             sb.AppendLine(Lang.T("· LUT 不能切 AdobeRGB / P3 / Rec709，那些要靠钳制工具",
                 "· A LUT cannot switch to AdobeRGB / P3 / Rec709; use the clamp tool for that"));
@@ -1704,6 +1827,8 @@ namespace FoxColor
                 "· Windows ignores the LUT while HDR is on"));
             sb.AppendLine(Lang.T("· 只作用于主显示器",
                 "· Primary display only"));
+            sb.AppendLine(Lang.T("· 不做内屏 DDC/CI 亮度调节",
+                "· No DDC/CI brightness control for internal panels"));
             sb.AppendLine();
             sb.AppendLine(Lang.T("【位置】", "[Files]"));
             sb.AppendLine("  " + Paths.ExePath());
@@ -1962,6 +2087,8 @@ namespace FoxColor
             try
             {
                 ShowPanel();
+                // 让第二个磁贴进入悬停态，截图里能看到动效
+                if (_panelTiles != null && _panelTiles.Count > 1) _panelTiles[1].HoverPreview = 1f;
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(400);
                 Application.DoEvents();
@@ -1996,11 +2123,11 @@ namespace FoxColor
                 int hl = 0;
                 SelectMode("movie");
                 Application.DoEvents();
-                foreach (Button b in _panelTiles)
-                    if (b.BackColor == Color.FromArgb(232, 240, 254) && (string)b.Tag == "movie") hl++;
+                foreach (TileControl b in _panelTiles)
+                    if (b.Selected && b.ModeId == "movie") hl++;
                 int hlWrong = 0;
-                foreach (Button b in _panelTiles)
-                    if (b.BackColor == Color.FromArgb(232, 240, 254) && (string)b.Tag != "movie") hlWrong++;
+                foreach (TileControl b in _panelTiles)
+                    if (b.Selected && b.ModeId != "movie") hlWrong++;
                 SelectMode("srgb");
                 Application.DoEvents();
 
@@ -2173,6 +2300,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
