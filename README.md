@@ -3,7 +3,8 @@
 Windows 托盘色彩工具，替代 MSI True Color 的主要模式。
 单文件 C#（WinForms），无控制台，开机自启，托盘常驻。
 
-- 版本：V2.1.0（2026-12-02）
+- 版本：V2.11（2026-12-02）
+- 版本规则：每次发版 +0.01（2.10 → 2.11 → 2.12 …）
 - 运行目录：`D:\AI\tools\foxcolor`
 - 配置/日志：`%APPDATA%\FoxColor\`
 - 面板：BOE NE173QHM-NZ2（EDID 0x0A69，17.1"，2560×1440 240Hz）
@@ -19,6 +20,7 @@ Windows 托盘色彩工具，替代 MSI True Color 的主要模式。
 | 校色配置（ICC） | 当前配置 + 已装列表 + 打开 Windows 颜色管理 |
 | sRGB 真钳制 | 检测/启动/停止 msovideo_srgb（MHC2），可随 FoxColor 启动 |
 | 开机自启 | HKCU\...\Run，`-minimize` |
+| 钳制守护 | 每 60 秒检查 msovideo_srgb，没运行就拉起 |
 | 重刷 LUT | 手动重设，显示累计重刷次数 |
 
 后台：3 秒看门狗回读 gamma ramp，被重置就重刷；监听唤醒、解锁、显示设置变化。
@@ -65,6 +67,7 @@ FoxColor.exe --preset <id>        钳制工具 preset（none 清空）
 
 ```
 FoxColor.cs     源码（单文件，~1600 行）
+CHANGELOG.md    版本记录
 app.manifest    DPI 感知清单
 build.ps1       编译脚本
 docs/           设计与验证记录
@@ -82,4 +85,5 @@ docs/           设计与验证记录
 1. 只对主显示器生效；HDR 开启时系统忽略 LUT。
 2. ICC 自动关联未实现（本机 WCS 接口返回成功但不改变默认配置），改用 colorcpl.exe 手动管理。
 3. 真钳制依赖第三方 GPLv3 程序，独立进程调用，本仓库不含其代码。
+
 

@@ -16,7 +16,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.1.0";
+        public const string Version = "2.11";   // 每次发版 +0.01
         static Mutex _mutex;
 
         [STAThread]
@@ -87,7 +87,7 @@ namespace FoxColor
 
             if (Has(args, "--menu-test"))
             {
-                var probe = new TrayApp(false);
+                var probe = new TrayApp(false, true);
                 Finish(probe.SelfTest());
                 probe.ShutdownForTest();
                 return;
@@ -1096,10 +1096,12 @@ namespace FoxColor
         bool _watchdog = true;
         volatile string _pending;
         DateTime _windowStart = DateTime.Now;
+        DateTime _lastClampStart = DateTime.MinValue;
         int _burst;
+        int _tick;
         bool _exiting;
 
-        public TrayApp(bool minimize)
+        public TrayApp(bool minimize, bool testMode = false)
         {
             Log.Init();
             _panel = PanelInfo.Load();
@@ -1130,17 +1132,21 @@ namespace FoxColor
             Log.Write("app", "V" + Program.Version + " 启动 · 面板 " + _panel.Summary() + " · 模式 " + _mode
                 + " · 自启 " + (Autostart.IsOn() ? "开" : "关"));
 
-            // 钳制工具随 FoxColor 启动
-            if (Config.ClampAuto)
-            {
-                string exe = Clamp.FindTool();
-                if (exe != null && !Clamp.IsRunning())
-                {
-                    string detail;
-                    bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
-                    Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
-                }
-            }
+            if (!testMode) EnsureClamp();   // 钳制工具随 FoxColor 启动
+        }
+
+        // 钳制工具守护：没在跑就拉起来（60 秒内不重复尝试，避免崩溃循环）
+        void EnsureClamp()
+        {
+            if (!Config.ClampAuto) return;
+            if (Clamp.IsRunning()) return;
+            if ((DateTime.Now - _lastClampStart).TotalSeconds < 60) return;
+            string exe = Clamp.FindTool();
+            if (exe == null) return;
+            _lastClampStart = DateTime.Now;
+            string detail;
+            bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
+            Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
         }
 
         string LoadState()
@@ -1171,7 +1177,7 @@ namespace FoxColor
 
         string Tip()
         {
-            string s = "FoxColor · " + Modes.Short(_mode);
+            string s = "FoxColor V" + Program.Version + " · " + Modes.Short(_mode);
             if (_panel != null && !string.IsNullOrEmpty(_panel.Model))
                 s += " | " + _panel.Manufacturer + " " + _panel.Model;
             if (_panel != null && _panel.CurWidth > 0)
@@ -1194,7 +1200,7 @@ namespace FoxColor
 
             if (_panel != null)
             {
-                _menu.Items.Add(InfoItem("面板 " + _panel.Manufacturer + " " + _panel.Model
+                _menu.Items.Add(InfoItem("FoxColor V" + Program.Version + " · 面板 " + _panel.Manufacturer + " " + _panel.Model
                     + " · " + _panel.Resolution() + " " + _panel.CurRefresh + "Hz"));
                 if (!string.IsNullOrEmpty(_panel.Gpu))
                     _menu.Items.Add(InfoItem("显卡 " + _panel.Gpu));
@@ -1407,6 +1413,9 @@ namespace FoxColor
 
         void OnTick(object sender, EventArgs e)
         {
+            _tick++;
+            if (_tick % 20 == 0) EnsureClamp();   // 每 60 秒查一次钳制工具
+
             string pending = _pending;
             if (pending != null)
             {
