@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.21";   // 每次发版 +0.01
+        public const string Version = "2.22";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -86,6 +86,20 @@ namespace FoxColor
             {
                 Config.Language = (langArg == "en") ? "en" : "zh";
                 Finish("lang=" + Config.Language);
+                return;
+            }
+
+            string setMode = ArgValue(args, "--set-mode");
+            if (setMode != null)
+            {
+                if (!Modes.Exists(setMode)) { Finish("mode FAIL unknown " + setMode); return; }
+                try
+                {
+                    Directory.CreateDirectory(Paths.DataDir());
+                    File.WriteAllText(Path.Combine(Paths.DataDir(), "last.txt"), setMode);
+                    Finish("mode=" + setMode);
+                }
+                catch (Exception ex) { Finish("mode FAIL " + ex.Message); }
                 return;
             }
 
@@ -660,7 +674,25 @@ namespace FoxColor
             get { return B == 0 && C == 0 && G == 0 && R == 0 && GG == 0 && BB == 0 && T == 0; }
         }
 
-        public void Reset() { B = C = G = R = GG = BB = T = 0; }
+        public void Reset() { B = C = G = 100; R = GG = BB = 100; T = 6500; }
+
+        // 每个模式的内置值：亮度/对比/伽玛 是百分比，RGB 是 100 基准，色温是 K
+        public static Adj Defaults(ModeDef m)
+        {
+            var a = new Adj();
+            a.B = (int)Math.Round(m.Brightness * 100);
+            a.C = (int)Math.Round(m.Contrast * 100);
+            a.G = (int)Math.Round(m.Gamma * 100);
+            a.R = a.GG = a.BB = 100;
+            a.T = m.Temp;
+            return a;
+        }
+
+        public bool IsDefault(ModeDef m)
+        {
+            var d = Defaults(m);
+            return B == d.B && C == d.C && G == d.G && R == d.R && GG == d.GG && BB == d.BB && T == d.T;
+        }
 
         public string Store()
         {
@@ -748,27 +780,20 @@ namespace FoxColor
             return BuildRamp(m, null);
         }
 
-        // 模式基础参数 + 每模式自定义微调
+        // 每个模式的绝对参数（滑块显示的就是当前模式的实际值）
         public static ushort[] BuildRamp(ModeDef m, Adj a)
         {
-            int adjB = a == null ? 0 : a.B;
-            int adjC = a == null ? 0 : a.C;
-            int adjG = a == null ? 0 : a.G;
-            int adjR = a == null ? 0 : a.R;
-            int adjGG = a == null ? 0 : a.GG;
-            int adjBB = a == null ? 0 : a.BB;
-            int adjT = a == null ? 0 : a.T;
-
-            double gamma = Math.Max(0.5, m.Gamma + adjG / 100.0 * 0.3);
-            double contrast = Math.Max(0.5, m.Contrast * (1.0 + adjC / 200.0));
-            double brightness = Math.Max(0.3, m.Brightness * (1.0 + adjB / 200.0));
-            int temp = Math.Max(4000, Math.Min(10000, m.Temp + adjT * 20));
+            Adj p = a ?? Adj.Defaults(m);
+            double gamma = Math.Max(0.5, p.G / 100.0);
+            double contrast = Math.Max(0.5, p.C / 100.0);
+            double brightness = Math.Max(0.3, p.B / 100.0);
+            int temp = Math.Max(4000, Math.Min(10000, p.T));
             double[] g = Gains(temp);
             double[] gain = new double[]
             {
-                g[0] * (1.0 + adjR / 100.0 * 0.3),
-                g[1] * (1.0 + adjGG / 100.0 * 0.3),
-                g[2] * (1.0 + adjBB / 100.0 * 0.3)
+                g[0] * Math.Max(0.5, p.R / 100.0),
+                g[1] * Math.Max(0.5, p.GG / 100.0),
+                g[2] * Math.Max(0.5, p.BB / 100.0)
             };
 
             var ramp = new ushort[768];
@@ -1224,16 +1249,23 @@ namespace FoxColor
             set { var m = Read(); m["lang"] = value == "en" ? "en" : "zh"; Write(m); }
         }
 
-        public static string AdjFor(string mode)
+        public static string ParFor(string mode)
         {
             string v;
-            return Read().TryGetValue("adj_" + mode, out v) ? v : "";
+            return Read().TryGetValue("par_" + mode, out v) ? v : "";
         }
 
-        public static void SetAdj(string mode, Adj a)
+        public static void SetPar(string mode, Adj a)
         {
             var m = Read();
-            m["adj_" + mode] = a.Store();
+            m["par_" + mode] = a.Store();
+            Write(m);
+        }
+
+        public static void ClearPar(string mode)
+        {
+            var m = Read();
+            m.Remove("par_" + mode);
             Write(m);
         }
     }
@@ -1633,7 +1665,7 @@ namespace FoxColor
             Icc.InitDevice();
             Icc.MonitorId = _panel.Manufacturer + _panel.ProductCode.ToString("X4");
             _mode = LoadState();
-            _adj = Adj.Parse(Config.AdjFor(_mode));
+            _adj = LoadPar(_mode);
 
             _icon = new NotifyIcon();
             _icon.Icon = Program.AppIcon(16);
@@ -2027,14 +2059,6 @@ namespace FoxColor
             };
             body.Controls.Add(cm);
 
-            var about = PanelButton(Lang.T("关于", "About"), S(570), by, S(80));
-            about.Click += delegate { ShowAbout(); };
-            body.Controls.Add(about);
-
-            var close = PanelButton(Lang.T("关闭", "Close"), S(660), by, S(100));
-            close.Click += delegate { f.Close(); };
-            body.Controls.Add(close);
-
             // ---- 自定义调色面板 ----
             _adjPanel = new Panel();
             _adjPanel.BackColor = Color.FromArgb(248, 250, 253);
@@ -2048,26 +2072,26 @@ namespace FoxColor
             _adjTitle.SetBounds(S(10), S(4), S(500), S(22));
             _adjPanel.Controls.Add(_adjTitle);
 
-            _tbB = MakeSlider(_adjPanel, Lang.T("亮度", "Brightness"), 10, 30, _adj.B, out _lbB,
+            _tbB = MakeSlider(_adjPanel, Lang.T("亮度", "Brightness"), 10, 30, _adj.B, 50, 150, "", out _lbB,
                 delegate(int v) { _adj.B = v; });
-            _tbC = MakeSlider(_adjPanel, Lang.T("对比", "Contrast"), 10, 66, _adj.C, out _lbC,
+            _tbC = MakeSlider(_adjPanel, Lang.T("对比", "Contrast"), 10, 66, _adj.C, 50, 150, "", out _lbC,
                 delegate(int v) { _adj.C = v; });
-            _tbG = MakeSlider(_adjPanel, Lang.T("伽玛", "Gamma"), 10, 102, _adj.G, out _lbG,
+            _tbG = MakeSlider(_adjPanel, Lang.T("伽玛", "Gamma"), 10, 102, _adj.G, 70, 130, "", out _lbG,
                 delegate(int v) { _adj.G = v; });
-            _tbR = MakeSlider(_adjPanel, Lang.T("红色", "Red"), 10, 138, _adj.R, out _lbR,
+            _tbR = MakeSlider(_adjPanel, Lang.T("红色", "Red"), 10, 138, _adj.R, 80, 120, "", out _lbR,
                 delegate(int v) { _adj.R = v; });
 
-            _tbGG = MakeSlider(_adjPanel, Lang.T("绿色", "Green"), 390, 30, _adj.GG, out _lbGG,
+            _tbGG = MakeSlider(_adjPanel, Lang.T("绿色", "Green"), 390, 30, _adj.GG, 80, 120, "", out _lbGG,
                 delegate(int v) { _adj.GG = v; });
-            _tbBB = MakeSlider(_adjPanel, Lang.T("蓝色", "Blue"), 390, 66, _adj.BB, out _lbBB,
+            _tbBB = MakeSlider(_adjPanel, Lang.T("蓝色", "Blue"), 390, 66, _adj.BB, 80, 120, "", out _lbBB,
                 delegate(int v) { _adj.BB = v; });
-            _tbT = MakeSlider(_adjPanel, Lang.T("色温", "Temp"), 390, 102, _adj.T, out _lbT,
+            _tbT = MakeSlider(_adjPanel, Lang.T("色温", "Temp"), 390, 102, _adj.T, 4000, 10000, "K", out _lbT,
                 delegate(int v) { _adj.T = v; });
 
             var adjReset = PanelButton(Lang.T("恢复本模式默认", "Reset this mode"), S(390), S(146), S(160));
             adjReset.Click += delegate
             {
-                _adj.Reset();
+                _adj = Adj.Defaults(Modes.Get(_mode));
                 LoadAdjSliders();
                 ApplyAdj();
             };
@@ -2097,7 +2121,8 @@ namespace FoxColor
             f.Activate();
         }
 
-        TrackBar MakeSlider(Panel parent, string text, int x, int y, int value, out Label val, Action<int> onChange)
+        TrackBar MakeSlider(Panel parent, string text, int x, int y, int value,
+                            int min, int max, string suffix, out Label val, Action<int> onChange)
         {
             var lbl = new Label();
             lbl.Text = text;
@@ -2105,25 +2130,25 @@ namespace FoxColor
             parent.Controls.Add(lbl);
 
             var tb = new TrackBar();
-            tb.Minimum = -100;
-            tb.Maximum = 100;
+            tb.Minimum = min;
+            tb.Maximum = max;
             tb.TickStyle = TickStyle.None;
             tb.SmallChange = 1;
-            tb.LargeChange = 10;
+            tb.LargeChange = Math.Max(1, (max - min) / 10);
             tb.SetBounds(S(x + 58), S(y), S(220), S(30));
-            tb.Value = Math.Max(-100, Math.Min(100, value));
+            tb.Value = Math.Max(min, Math.Min(max, value));
             parent.Controls.Add(tb);
 
             var valueLabel = new Label();
-            valueLabel.Text = tb.Value.ToString();
+            valueLabel.Text = tb.Value + suffix;
             valueLabel.TextAlign = ContentAlignment.MiddleRight;
-            valueLabel.SetBounds(S(x + 282), S(y + 8), S(40), S(20));
+            valueLabel.SetBounds(S(x + 280), S(y + 8), S(58), S(20));
             parent.Controls.Add(valueLabel);
             val = valueLabel;
 
             tb.ValueChanged += delegate
             {
-                valueLabel.Text = tb.Value.ToString();
+                valueLabel.Text = tb.Value + suffix;
                 if (_loadingAdj) return;
                 onChange(tb.Value);
                 if (_adjTimer == null)
@@ -2160,16 +2185,16 @@ namespace FoxColor
             ushort[] ramp = Modes.BuildRamp(Modes.Get(_mode), _adj);
             Gamma.Apply(ramp);
             _expected = ramp;
-            Config.SetAdj(_mode, _adj);
+            Config.SetPar(_mode, _adj);
             Log.Write("adj", _mode + " " + _adj.Store());
         }
 
         void RestoreBest()
         {
             for (int i = 0; i < Modes.All.Length; i++)
-                Config.SetAdj(Modes.All[i].Id, new Adj());
-            _adj = new Adj();
+                Config.ClearPar(Modes.All[i].Id);
             _mode = "srgb";
+            _adj = Adj.Defaults(Modes.Get("srgb"));
             Config.ClampAuto = true;
             ApplyMode("srgb", "手动");
             SaveState();
@@ -2178,6 +2203,13 @@ namespace FoxColor
             BuildMenu();
             ToggleClamp(true);
             _lastAction = Lang.T("已恢复最佳设置（sRGB + 钳制）", "Restored best settings (sRGB + clamp)");
+        }
+
+        Adj LoadPar(string id)
+        {
+            string s = Config.ParFor(id);
+            if (string.IsNullOrEmpty(s)) return Adj.Defaults(Modes.Get(id));
+            return Adj.Parse(s);
         }
         Button PanelButton(string text, int x, int y, int w)
         {
@@ -2193,7 +2225,7 @@ namespace FoxColor
         void SelectMode(string id)
         {
             _mode = id;
-            _adj = Adj.Parse(Config.AdjFor(id));
+            _adj = LoadPar(id);
             ApplyMode(id, "手动");
             SaveState();
             BuildMenu();
@@ -2656,18 +2688,25 @@ namespace FoxColor
             try
             {
                 string mode = _mode;
-                var keep = Adj.Parse(Config.AdjFor(mode));
-                _adj = new Adj();
-                _adj.B = 20;
-                _adj.R = 15;
-                _adj.T = 10;
+                var sb = new StringBuilder();
+                for (int i = 0; i < Modes.All.Length; i++)
+                {
+                    ModeDef md = Modes.All[i];
+                    sb.Append(md.Id + "=" + Adj.Defaults(md).Store() + "; ");
+                }
+                var keep = LoadPar(mode);
+                _adj = Adj.Defaults(Modes.Get(mode));
+                _adj.B = 120;
+                _adj.C = 90;
+                _adj.G = 95;
+                _adj.R = 105;
+                _adj.T = 7000;
                 ApplyAdj();
                 int diff = Gamma.MaxDiff(Gamma.Read(), Modes.BuildRamp(Modes.Get(mode), _adj));
-                string cfg = Config.AdjFor(mode);
+                string cfg = Config.ParFor(mode);
                 _adj = keep;
                 ApplyAdj();
-                Config.SetAdj(mode, keep);
-                return "adj ok maxdiff=" + diff + " cfg=" + cfg + " restored=" + Config.AdjFor(mode);
+                return "adj ok maxdiff=" + diff + " cfg=" + cfg + " params[" + sb.ToString().Trim() + "]";
             }
             catch (Exception ex)
             {
@@ -2899,6 +2938,13 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
+
+
 
 
 
