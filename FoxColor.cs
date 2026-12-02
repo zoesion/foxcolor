@@ -16,7 +16,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.12";   // 每次发版 +0.01
+        public const string Version = "2.13";   // 每次发版 +0.01
         static Mutex _mutex;
 
         [STAThread]
@@ -91,6 +91,14 @@ namespace FoxColor
             {
                 ConsoleHelper.Attach();
                 Diag.Run();
+                return;
+            }
+
+            if (Has(args, "--about"))
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.AboutText());
+                probe.ShutdownForTest();
                 return;
             }
 
@@ -1305,6 +1313,10 @@ namespace FoxColor
                     + Lang.T(" 次 · ", " times · ") + _lastReapply));
 
             _menu.Items.Add(new ToolStripSeparator());
+            var about = new ToolStripMenuItem(Lang.T("关于 FoxColor", "About FoxColor"));
+            about.Click += delegate { ShowAbout(); };
+            _menu.Items.Add(about);
+
             var exit = new ToolStripMenuItem(Lang.T("退出", "Exit"));
             exit.Click += delegate { ExitApp(); };
             _menu.Items.Add(exit);
@@ -1333,6 +1345,99 @@ namespace FoxColor
             Log.Write("lang", code);
             _icon.Text = Tip();
             BuildMenu();
+        }
+
+        // ---------------- 关于 ----------------
+
+        Form _about;
+
+        public string AboutText()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("FoxColor V" + Program.Version + Lang.T(" — 显示器色彩托盘工具", " — display color tray tool"));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【这是什么】", "[What it is]"));
+            sb.AppendLine(Lang.T("替代 MSI True Color 主要模式的常驻小工具，只占托盘，不开窗口。",
+                "A tray-only tool that replaces the main modes of MSI True Color."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【为什么做】", "[Why]"));
+            sb.AppendLine(Lang.T("这块屏是 BOE NE173QHM-NZ2 广色域面板（EDID 0x0A69，2560×1440 240Hz），",
+                "The panel is a wide-gamut BOE NE173QHM-NZ2 (EDID 0x0A69, 2560x1440 240Hz)."));
+            sb.AppendLine(Lang.T("MSI True Color 不认它（相关服务已失效），所以用这个工具把颜色调回正常。",
+                "MSI True Color does not recognize it, so this tool restores a correct picture."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【怎么调】", "[How it works]"));
+            sb.AppendLine(Lang.T("1) LUT 模式：改显卡 gamma ramp，调 gamma / 色温 / 亮度 / 对比，共 8 档。",
+                "1) LUT modes: adjust the GPU gamma ramp (gamma, white point, brightness, contrast), 8 presets."));
+            sb.AppendLine(Lang.T("2) 色域钳制：LUT 改不了色域，交给 msovideo_srgb（MHC2 硬件校色管线）把广色域钳到 sRGB。",
+                "2) Gamut clamp: a LUT cannot change gamut, so msovideo_srgb clamps it to sRGB via MHC2."));
+            sb.AppendLine(Lang.T("3) 看门狗：每 3 秒回读 LUT，驱动重置/唤醒后自动补；钳制工具每 60 秒检查一次。",
+                "3) Watchdog: re-reads the LUT every 3s and restores it after driver resets or wake-up."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【能做什么】", "[What it does]"));
+            sb.AppendLine(Lang.T("· 8 档模式：sRGB / 广色域 / 暖色 / 冷色 / 护眼 / 游戏 / 电影 / 办公",
+                "· 8 modes: sRGB / Wide / Warm / Cool / Eye care / Game / Movie / Office"));
+            sb.AppendLine(Lang.T("· 面板识别，型号和分辨率显示在托盘",
+                "· Panel identification shown in the tray tooltip"));
+            sb.AppendLine(Lang.T("· 开机自启，睡醒/解锁后自动重刷 LUT",
+                "· Start at login; re-applies the LUT after sleep or unlock"));
+            sb.AppendLine(Lang.T("· 托盘可切中文 / English",
+                "· Chinese / English UI"));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【做不到什么】", "[Limitations]"));
+            sb.AppendLine(Lang.T("· LUT 不能切 AdobeRGB / P3 / Rec709，那些要靠钳制工具",
+                "· A LUT cannot switch to AdobeRGB / P3 / Rec709; use the clamp tool for that"));
+            sb.AppendLine(Lang.T("· HDR 打开时 Windows 会忽略 LUT",
+                "· Windows ignores the LUT while HDR is on"));
+            sb.AppendLine(Lang.T("· 只作用于主显示器",
+                "· Primary display only"));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("【位置】", "[Files]"));
+            sb.AppendLine("  " + Paths.ExePath());
+            sb.AppendLine("  " + Paths.DataDir());
+            sb.AppendLine();
+            sb.AppendLine((_panel == null ? "" : _panel.Manufacturer + " " + _panel.Model + " · "
+                + _panel.Resolution() + " " + _panel.CurRefresh + "Hz"));
+            sb.AppendLine((_panel == null ? "" : _panel.Gpu));
+            sb.AppendLine("NVIDIA " + Clamp.NvidiaVersion(Clamp.DriverVersion()));
+            return sb.ToString();
+        }
+
+        void ShowAbout()
+        {
+            if (_about != null && !_about.IsDisposed) { _about.Activate(); return; }
+
+            var f = new Form();
+            f.Text = Lang.T("关于 FoxColor", "About FoxColor");
+            f.Icon = SystemIcons.Application;
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = false;
+            f.MinimizeBox = false;
+            f.ClientSize = new Size(540, 520);
+
+            var close = new Button();
+            close.Text = Lang.T("关闭", "Close");
+            close.Dock = DockStyle.Bottom;
+            close.Height = 36;
+            close.Click += delegate { f.Close(); };
+
+            var tb = new TextBox();
+            tb.Multiline = true;
+            tb.ReadOnly = true;
+            tb.ScrollBars = ScrollBars.Vertical;
+            tb.BorderStyle = BorderStyle.None;
+            tb.Dock = DockStyle.Fill;
+            tb.BackColor = SystemColors.Window;
+            tb.Font = SystemFonts.MessageBoxFont;
+            tb.Text = AboutText();
+
+            f.Controls.Add(tb);
+            f.Controls.Add(close);
+            f.FormClosed += delegate { _about = null; };
+            _about = f;
+            f.Show();
+            f.Activate();
         }
 
         ToolStripMenuItem BuildIccMenu()
@@ -1694,4 +1799,5 @@ namespace FoxColor
         }
     }
 }
+
 

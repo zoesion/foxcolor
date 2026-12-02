@@ -2,6 +2,11 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 2.13 — 2026-12-02
+
+- 新增「关于 FoxColor / About FoxColor」菜单：说明这是什么（替代 MSI True Color 的托盘调色工具）、为什么做（BOE NE173QHM-NZ2 广色域 + True Color 不认）、怎么调（LUT + msovideo_srgb MHC2）、能做什么、做不到什么、文件位置
+- 新增 `--about` 命令行，输出同一份说明（中英文随语言设置）
+- 说明窗口用只读文本框，可选中复制，不阻塞托盘
 ## 2.12 — 2026-12-02
 
 - 新增语言设置：菜单「语言 / Language」中文 / English，立即生效，写入 config.txt 的 lang
@@ -20,4 +25,5 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
