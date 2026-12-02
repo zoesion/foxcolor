@@ -1,4 +1,4 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -11,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using System.Xml;
 using Microsoft.Win32;
 using System.Reflection;
 
@@ -18,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.24";   // 每次发版 +0.01
+        public const string Version = "2.25";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -173,6 +174,14 @@ namespace FoxColor
             {
                 var probe = new TrayApp(false, true);
                 Finish(probe.TestAdj());
+                probe.ShutdownForTest();
+                return;
+            }
+
+            if (Has(args, "--target-test"))
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.TestTarget());
                 probe.ShutdownForTest();
                 return;
             }
@@ -1268,6 +1277,13 @@ namespace FoxColor
             m.Remove("par_" + mode);
             Write(m);
         }
+
+        // 跟随模式自动切 msovideo 的 target（sRGB / P3 / Adobe）
+        public static bool TargetAuto
+        {
+            get { string v; return !Read().TryGetValue("target_auto", out v) || v != "0"; }
+            set { var m = Read(); m["target_auto"] = value ? "1" : "0"; Write(m); }
+        }
     }
 
     // ---------------- 驱动/外部钳制工具 ----------------
@@ -1405,8 +1421,94 @@ namespace FoxColor
             return false;
         }
 
-        public static bool Start(string exe, string preset, out string detail)
+        // ---------- msovideo 的 preset（config.xml）----------
+
+        public static string ConfigPath()
         {
+            string exe = FindTool();
+            return exe == null ? null : Path.Combine(Path.GetDirectoryName(exe), "config.xml");
+        }
+
+        public static int ActivePreset()
+        {
+            try
+            {
+                string p = ConfigPath();
+                if (p == null || !File.Exists(p)) return -1;
+                var doc = new XmlDocument();
+                doc.Load(p);
+                var root = doc.SelectSingleNode("/config");
+                if (root == null) return -1;
+                var a = root.Attributes["active_preset"];
+                int v;
+                if (a != null && int.TryParse(a.Value, out v)) return v;
+            }
+            catch { }
+            return -1;
+        }
+
+        // target: 0=sRGB 1=Display P3 2=Adobe RGB（和 msovideo 的枚举一致）
+        public static int FindPresetIndex(int target)
+        {
+            try
+            {
+                string p = ConfigPath();
+                if (p == null || !File.Exists(p)) return -1;
+                var doc = new XmlDocument();
+                doc.Load(p);
+                var list = doc.SelectNodes("/config/preset");
+                if (list == null) return -1;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var mon = list[i].SelectSingleNode("monitor") as XmlElement;
+                    if (mon == null) continue;
+                    int v;
+                    if (mon.HasAttribute("target") && int.TryParse(mon.GetAttribute("target"), out v) && v == target)
+                        return i;
+                }
+            }
+            catch { }
+            return -1;
+        }
+
+        public static bool EnsurePresets(out string detail)
+        {
+            detail = "";
+            string p = ConfigPath();
+            if (p == null || !File.Exists(p)) { detail = Lang.T("找不到 config.xml", "config.xml not found"); return false; }
+            try
+            {
+                var doc = new XmlDocument();
+                doc.Load(p);
+                var first = doc.SelectSingleNode("/config/preset") as XmlElement;
+                if (first == null) { detail = Lang.T("配置里没有 preset", "no preset in config"); return false; }
+                bool changed = false;
+                string[] names = { "FoxColor sRGB", "FoxColor P3", "FoxColor Adobe" };
+                for (int target = 0; target <= 2; target++)
+                {
+                    if (FindPresetIndex(target) >= 0) continue;
+                    var clone = (XmlElement)first.CloneNode(true);
+                    var mon = clone.SelectSingleNode("monitor") as XmlElement;
+                    if (mon == null) continue;
+                    mon.SetAttribute("target", target.ToString());
+                    clone.SetAttribute("name", names[target]);
+                    clone.SetAttribute("hotkey_key_modifier", "0");
+                    clone.SetAttribute("hotkey_virtual_key", "0");
+                    first.ParentNode.AppendChild(clone);
+                    changed = true;
+                }
+                if (changed) doc.Save(p);
+                detail = changed ? Lang.T("已补齐 sRGB/P3/Adobe 三个 preset", "created sRGB/P3/Adobe presets") : Lang.T("preset 已齐全", "presets ready");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
+        public static bool Start(string exe, string preset, out string detail)        {
             try
             {
                 var psi = new ProcessStartInfo(exe, "-minimize");
@@ -1461,6 +1563,11 @@ namespace FoxColor
         // 一键开/关真色域钳制：开=重启工具让它重新应用；关=停掉工具并把 ICC 恢复成 sRGB
         public static bool SetEnabled(bool on, out string detail)
         {
+            return SetEnabled(on, Config.ClampPreset, out detail);
+        }
+
+        public static bool SetEnabled(bool on, string presetArg, out string detail)
+        {
             if (on)
             {
                 string exe = FindTool();
@@ -1470,7 +1577,7 @@ namespace FoxColor
                 Stop(out d);
                 System.Threading.Thread.Sleep(400);
                 string started;
-                if (!Start(exe, Config.ClampPreset, out started))
+                if (!Start(exe, presetArg, out started))
                 {
                     detail = Lang.T("启动失败：", "start failed: ") + started;
                     return false;
@@ -1656,6 +1763,8 @@ namespace FoxColor
         CheckBox _panelClamp;
         volatile string _clampMsg;
         volatile bool _clampBusy;
+        static readonly object _clampLock = new object();
+        bool _starting = true;
         bool _exiting;
 
         public TrayApp(bool minimize, bool testMode = false)
@@ -1692,21 +1801,27 @@ namespace FoxColor
             Log.Write("app", "V" + Program.Version + " 启动 · 面板 " + _panel.Summary() + " · 模式 " + _mode
                 + " · 自启 " + (Autostart.IsOn() ? "开" : "关"));
 
-            if (!testMode) EnsureClamp();   // 钳制工具随 FoxColor 启动
+            if (!testMode) { PrepareTarget(); EnsureClamp(); }   // 按模式准备色域 preset + 钳制工具
+            _starting = false;
         }
 
         // 钳制工具守护：没在跑就拉起来（60 秒内不重复尝试，避免崩溃循环）
         void EnsureClamp()
         {
-            if (!Config.ClampAuto) return;
-            if (Clamp.IsRunning()) return;
-            if ((DateTime.Now - _lastClampStart).TotalSeconds < 60) return;
-            string exe = Clamp.FindTool();
-            if (exe == null) return;
-            _lastClampStart = DateTime.Now;
-            string detail;
-            bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
-            Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
+            lock (_clampLock)
+            {
+                if (!Config.ClampAuto) return;
+                if (Clamp.IsRunning()) return;
+                if ((DateTime.Now - _lastClampStart).TotalSeconds < 60) return;
+                string exe = Clamp.FindTool();
+                if (exe == null) return;
+                _lastClampStart = DateTime.Now;
+                string preset = DesiredPresetArg();
+                if (string.IsNullOrEmpty(preset)) preset = Config.ClampPreset;
+                string detail;
+                bool ok = Clamp.Start(exe, preset, out detail);
+                Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
+            }
         }
 
         string LoadState()
@@ -1984,6 +2099,19 @@ namespace FoxColor
                 Log.Write("icc", d);
             };
             mSet.DropDownItems.Add(msCm);
+            mSet.DropDownItems.Add(new ToolStripSeparator());
+            var msTarget = new ToolStripMenuItem(Lang.T("自动切换色域（P3 / Adobe）", "Auto gamut target (P3 / Adobe)"));
+            msTarget.Checked = Config.TargetAuto;
+            msTarget.Click += delegate
+            {
+                Config.TargetAuto = !Config.TargetAuto;
+                Log.Write("clamp", "target_auto=" + Config.TargetAuto);
+                if (Config.TargetAuto) PrepareTarget();
+            };
+            mSet.DropDownItems.Add(msTarget);
+            var msFactory = new ToolStripMenuItem(Lang.T("恢复出厂设置", "Factory reset"));
+            msFactory.Click += delegate { ResetFactory(); };
+            mSet.DropDownItems.Add(msFactory);
             menu.Items.Add(mSet);
 
             var mHelp = new ToolStripMenuItem(Lang.T("帮助", "Help"));
@@ -2215,6 +2343,88 @@ namespace FoxColor
             if (string.IsNullOrEmpty(s)) return Adj.Defaults(Modes.Get(id));
             return Adj.Parse(s);
         }
+
+        int DesiredTarget()
+        {
+            return _mode == "adobe" ? 2 : (_mode == "p3" ? 1 : 0);
+        }
+
+        string DesiredPresetArg()
+        {
+            if (!Config.TargetAuto) return null;
+            int idx = Clamp.FindPresetIndex(DesiredTarget());
+            return idx >= 0 ? (idx + 1).ToString() : null;
+        }
+
+        // 切模式后，target 不同就重启钳制工具切 preset（后台，不卡界面）
+        void ApplyTargetAsync(string mode)
+        {
+            if (_starting || !Config.TargetAuto || !Icc.IsClamped()) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                lock (_clampLock)
+                {
+                    if (_mode != mode) return;
+                    int target = mode == "adobe" ? 2 : (mode == "p3" ? 1 : 0);
+                    int idx = Clamp.FindPresetIndex(target);
+                    if (idx < 0 || Clamp.ActivePreset() == idx) return;
+                    string exe = Clamp.FindTool();
+                    if (exe == null) return;
+                    string d;
+                    Clamp.Stop(out d);
+                    System.Threading.Thread.Sleep(300);
+                    if (Clamp.Start(exe, (idx + 1).ToString(), out d))
+                        Log.Write("clamp", "target=" + target + " preset=" + (idx + 1) + " mode=" + mode);
+                }
+            });
+        }
+
+        // 启动时确保 sRGB/P3/Adobe 三个 preset 存在，并按当前模式起工具
+        void PrepareTarget()
+        {
+            lock (_clampLock)
+            {
+                if (!Config.TargetAuto || !Config.ClampAuto) return;
+                string exe = Clamp.FindTool();
+                if (exe == null) return;
+                int want = DesiredTarget();
+                int idx = Clamp.FindPresetIndex(want);
+                if (idx < 0)
+                {
+                    string d0;
+                    Clamp.Stop(out d0);
+                    System.Threading.Thread.Sleep(300);
+                    string d1;
+                    Clamp.EnsurePresets(out d1);
+                    idx = Clamp.FindPresetIndex(want);
+                    Log.Write("clamp", "presets: " + d1);
+                }
+                if (idx < 0) return;
+                if (Clamp.IsRunning() && Icc.IsClamped() && Clamp.ActivePreset() == idx) return;
+                if (Clamp.IsRunning()) { string d; Clamp.Stop(out d); System.Threading.Thread.Sleep(300); }
+                string det;
+                if (Clamp.Start(exe, (idx + 1).ToString(), out det))
+                    Log.Write("clamp", "start target=" + want + " preset=" + (idx + 1));
+            }
+        }
+
+        void ResetFactory()
+        {
+            for (int i = 0; i < Modes.All.Length; i++) Config.ClearPar(Modes.All[i].Id);
+            Config.TargetAuto = true;
+            Config.ClampAuto = true;
+            _mode = "srgb";
+            _adj = Adj.Defaults(Modes.Get("srgb"));
+            ApplyMode("srgb", "手动");
+            SaveState();
+            LoadAdjSliders();
+            UpdateTiles();
+            UpdateModeMenu();
+            BuildMenu();
+            ToggleClamp(true);
+            _lastAction = Lang.T("已恢复出厂设置（sRGB 钳制 + 默认参数）", "Factory reset (sRGB clamp + defaults)");
+            Log.Write("reset", _lastAction);
+        }
         Button PanelButton(string text, int x, int y, int w)
         {
             var b = new Button();
@@ -2251,9 +2461,16 @@ namespace FoxColor
         {
             if (_hintLabel == null) return;
             if (_mode == "adobe" || _mode == "p3")
-                _hintLabel.Text = Lang.T(
-                    "该档是色域模式：LUT 改不了色域，需在钳制工具里把 target 切成 AdobeRGB / Display P3，否则和 sRGB 看起来一样。",
-                    "This is a gamut mode: a LUT cannot change gamut. Set the clamp target to AdobeRGB / Display P3, otherwise it looks the same as sRGB.");
+            {
+                if (Config.TargetAuto)
+                    _hintLabel.Text = Lang.T(
+                        "已随模式自动切换色域目标（P3 / Adobe）；LUT 只负责亮度/色温，切换时钳制工具会重启一次。",
+                        "Gamut target follows the mode automatically (P3 / Adobe); the clamp tool restarts once per switch.");
+                else
+                    _hintLabel.Text = Lang.T(
+                        "该档是色域模式：LUT 改不了色域，需在钳制工具里把 target 切成 AdobeRGB / Display P3，否则和 sRGB 看起来一样。",
+                        "This is a gamut mode: a LUT cannot change gamut. Set the clamp target to AdobeRGB / Display P3, otherwise it looks the same as sRGB.");
+            }
             else
                 _hintLabel.Text = Lang.T(
                     "钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
@@ -2280,7 +2497,7 @@ namespace FoxColor
             {
                 string detail;
                 bool ok;
-                try { ok = Clamp.SetEnabled(on, out detail); }
+                try { lock (_clampLock) { ok = Clamp.SetEnabled(on, on ? DesiredPresetArg() : null, out detail); } }
                 catch (Exception ex) { ok = false; detail = ex.GetType().Name + ": " + ex.Message; }
                 _clampMsg = (ok
                     ? (on ? Lang.T("钳制已开启", "clamp enabled") : Lang.T("钳制已关闭，ICC 恢复 sRGB", "clamp disabled, ICC restored"))
@@ -2573,6 +2790,21 @@ namespace FoxColor
                     BuildMenu();
                 };
                 root.DropDownItems.Add(auto);
+
+                var autoTarget = new ToolStripMenuItem(Lang.T("自动切换色域（P3 / Adobe）", "Auto gamut target (P3 / Adobe)"));
+                autoTarget.Checked = Config.TargetAuto;
+                autoTarget.Click += delegate
+                {
+                    Config.TargetAuto = !Config.TargetAuto;
+                    Log.Write("clamp", "target_auto=" + Config.TargetAuto);
+                    if (Config.TargetAuto) PrepareTarget();
+                    BuildMenu();
+                };
+                root.DropDownItems.Add(autoTarget);
+
+                var factory = new ToolStripMenuItem(Lang.T("恢复出厂设置（sRGB 钳制）", "Factory reset (sRGB clamp)"));
+                factory.Click += delegate { ResetFactory(); };
+                root.DropDownItems.Add(factory);
             }
 
             var page = new ToolStripMenuItem(exe == null
@@ -2659,6 +2891,7 @@ namespace FoxColor
             UpdateTiles();
             UpdateModeMenu();
             UpdateHint();
+            ApplyTargetAsync(id);
 
             if (reason != "启动" && reason != "手动")
             {
@@ -2755,6 +2988,21 @@ namespace FoxColor
         public string PanelShot(string path)
         {
             return PanelShot(path, false);
+        }
+
+        public string TestTarget()
+        {
+            var sb = new StringBuilder();
+            for (int t = 0; t <= 2; t++) sb.Append("t" + t + "=" + Clamp.FindPresetIndex(t) + " ");
+            sb.Append("active=" + Clamp.ActivePreset() + " auto=" + Config.TargetAuto + " | ");
+            string keep = _mode;
+            for (int i = 0; i < Modes.All.Length; i++)
+            {
+                _mode = Modes.All[i].Id;
+                sb.Append(_mode + "->" + (DesiredPresetArg() ?? "null") + " ");
+            }
+            _mode = keep;
+            return "target " + sb.ToString();
         }
 
         public string TestAdj()
@@ -3027,6 +3275,15 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
+
+
+
+
 
 
 
