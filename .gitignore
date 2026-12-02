@@ -1,7 +1,17 @@
-*.exe
+# build output
+FoxColor.exe
+build/
+dist/
 *.bak
 *.pdb
 *.log
-data/
-diag.txt
-cli.txt
+
+# local test artifacts
+test*/
+variants/
+p*.png
+procwatch.log
+
+# OS
+Thumbs.db
+desktop.ini

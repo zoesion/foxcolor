@@ -1,158 +1,110 @@
-﻿# FoxColor
+# FoxColor
 
-Windows 托盘色彩工具，对标 MSI True Color 的主要模式。
-单文件 C#（WinForms），无控制台，托盘常驻；带一个和 True Color 类似的面板窗口。
+Windows 托盘色彩模式工具，给 MSI True Color 装不上、或者不好用的机器用。
+单文件 C#（WinForms），无控制台、无安装程序，双击即用。
 
-- 版本：V2.29（2026-12-02）
-- 版本规则：每次发版 +0.01（2.13 → 2.14 → 2.15 …）
-- 运行目录：`D:\AI\tools\foxcolor`
-- 配置/日志：`%APPDATA%\FoxColor\`
-- 面板：BOE NE173QHM-NZ2（EDID 0x0A69，17.1"，2560×1440 240Hz）
-- 显卡/驱动：RTX 3080 Ti Laptop / 621.14
-- 图标：红黄蓝三色科技狐狸头（`foxcolor.ico`，内嵌 exe）
+> 与 MSI 无关，只是参考了 True Color 的模式划分。使用风险自负。
 
-## 面板（双击托盘图标打开）
+![面板](docs/panel.png)
 
-菜单栏：模式 / 钳制 / 设置 / 帮助。8 个磁贴（含「自定义」），下方是当前模式的设置页，切模式时标题/数值跟着换。
+![自定义调色](docs/panel-adj.png)
 
-![panel](docs/panel.png)
+## 功能
 
-展开自定义调色：
+- **8 档模式**：游戏玩家 / 抗蓝光 / sRGB / AdobeRGB / Display P3 / 文书处理 / 电影 / 自定义
+- **每档独立调色**：亮度、对比、伽马、红绿蓝、色温，切档时显示并记住各自的值
+- **一键「恢复最佳设置」**：sRGB + 开钳制 + 清掉所有微调
+- **色域钳制（可选）**：配合 [msovideo_srgb](https://github.com/guzenco/msovideo_srgb/releases) 做真 sRGB / Display P3 / AdobeRGB 钳制；选 AdobeRGB/P3 时自动切 target
+- **托盘常驻**：双击开面板，右键切模式；支持开机自启
+- **自动重挂**：睡眠唤醒、解锁、显示设置变化、驱动重载后自动重新应用 LUT
+- 中英文界面，`--lang en` 切换
+- 单文件、便携、无需管理员
 
-![custom](docs/panel-adj.png)
+## 下载
 
-```
-FoxColor V2.14                                    BOE NE173QHM-NZ2 · 2560×1440 240Hz
-┌────────┬────────┬────────┬──────────┬──────────┬──────────┬────────┐
-│ 游戏玩家 │ 抗蓝光  │  sRGB  │ AdobeRGB │ Display P3│ 文书处理  │  电影   │
-└────────┴────────┴────────┴──────────┴──────────┴──────────┴────────┘
-☑ 开机自启   ☑ 真色域钳制   ☑ 随 FoxColor 启动钳制   语言：中文
-[自定义调色] [恢复最佳设置] [重刷 LUT] [颜色管理]
-```
+到 [Releases](../../releases) 下载 `FoxColor.exe`（绿色版，双击运行，没有安装程序）。
 
-点磁贴即切换，当前档高亮；鼠标悬停有上浮 + 阴影 + 边框渐亮动效；托盘菜单里也有同样 7 档。
+想用色域钳制的话，再单独下载 `msovideo_srgb`（GPLv3，本项目不分发它），装到任意目录，FoxColor 会自动找到。
 
-## 图标
+## 运行要求
 
-![icon](docs/icon.png)
+- Windows 10 / 11（x64）
+- .NET Framework 4.x（系统自带）
+- 不需要管理员权限；所有设置写在 `%APPDATA%\FoxColor\` 和 HKCU
+- 色域钳制需要独显直连或核显输出均可，但 `msovideo_srgb` 本身对驱动有要求，见它的说明
 
-红黄蓝三色科技狐狸头，7 个尺寸内嵌 exe，托盘 / 窗口 / 任务栏共用。
+## 模式说明
 
-## 7 档模式
-
-| 模式 | gamma | 色温 | 亮度 | 对比 | 说明 |
+| 模式 | 亮度 | 对比 | 伽马 | 色温 | 说明 |
 |---|---|---|---|---|---|
-| 游戏玩家 Gamer | 0.92 | 7000K | 1.00 | 1.12 | 提亮中间调、加对比 |
-| 抗蓝光 Anti-Blue | 1.05 | 5500K | 0.93 | 0.95 | 暖、暗、低压眼 |
-| sRGB | 1.00 | 6500K | 1.00 | 1.00 | 恒等；配合钳制工具钳到 sRGB |
-| AdobeRGB | 1.00 | 6500K | 1.00 | 1.00 | 原生广色域；真 Adobe 需钳制工具换 target |
-| Display P3 | 1.00 | 6500K | 1.00 | 1.00 | 原生广色域；真 P3 需钳制工具换 target |
-| 文书处理 Office | 0.97 | 6500K | 1.02 | 0.96 | 亮、平、适合读字 |
-| 电影 Movie | 1.05 | 6800K | 0.98 | 1.10 | 暖、对比强 |
-| 自定义 Custom | 1.00 | 6500K | 1.00 | 1.00 | 从零自己调 |
+| 游戏玩家 | 100 | 112 | 92 | 7000K | 提对比、压伽马，暗部更清楚 |
+| 抗蓝光 | 93 | 95 | 105 | 5500K | 暖白点、降亮度，夜里舒服 |
+| sRGB | 100 | 100 | 100 | 6500K | 标准，LUT 恒等 |
+| AdobeRGB | 100 | 100 | 100 | 6500K | 色域模式，靠钳制切 target |
+| Display P3 | 100 | 100 | 100 | 6500K | 色域模式，靠钳制切 target |
+| 文书处理 | 102 | 96 | 97 | 6500K | 略提亮、降对比，看文字 |
+| 电影 | 98 | 110 | 105 | 6800K | 暖、对比强 |
+| 自定义 | 100 | 100 | 100 | 6500K | 从恒等开始自己调 |
 
-另有「恢复默认（清 LUT）」和「自定义」（从恒等开始自己调）。
+滑块的「值」就是实际参数：亮度/对比 50–150，伽马 70–130，RGB 80–120，色温 4000–10000K。
 
-### 各模式默认参数（设置页里显示的就是这些）
+## LUT 和色域是两回事
 
-| 模式 | 亮度 | 对比 | 伽玛 | 色温 | RGB |
-|---|---|---|---|---|---|
-| 游戏玩家 | 100 | 112 | 92 | 7000K | 100/100/100 |
-| 抗蓝光 | 93 | 95 | 105 | 5500K | 100/100/100 |
-| sRGB | 100 | 100 | 100 | 6500K | 100/100/100 |
-| AdobeRGB | 100 | 100 | 100 | 6500K | 100/100/100 |
-| Display P3 | 100 | 100 | 100 | 6500K | 100/100/100 |
-| 文书处理 | 102 | 96 | 97 | 6500K | 100/100/100 |
-| 电影 | 98 | 110 | 105 | 6800K | 100/100/100 |
-| 自定义 | 100 | 100 | 100 | 6500K | 100/100/100 |
+- **LUT（gamma ramp）**：能改伽马、色温、亮度、对比、单通道增益 —— 面板的调色就是它。
+- **色域**：sRGB / P3 / AdobeRGB 是色彩空间，LUT 改不了。要用 `msovideo_srgb` 的 ICC/MHC2 钳制，FoxColor 负责开/关和按模式切 target。
 
-滑块范围：亮度/对比 50–150，伽马 70–130，RGB 80–120，色温 4000–10000K。改动按模式存 config.txt。
+自动切 target 的做法：在 `msovideo_srgb` 的 `config.xml` 里补三个 preset（sRGB / P3 / Adobe），切档时用 `-preset=N` 重启工具。只有真正跨色域才会重启，切换时屏幕会黑 1–2 秒，属正常。
 
-## 其他功能
-
-| 项 | 说明 |
-|---|---|
-| 面板识别 | EDID 读型号/分辨率/刷新率，显示在托盘 tooltip 和面板 |
-| 开机自启 | HKCU\...\Run，`-minimize` |
-| 钳制开关 | 面板/菜单开关；不用进 msovideo 界面 |
-| 自动色域 | 自动补 sRGB/P3/Adobe 三个 preset；选 AdobeRGB/P3 时自动切 target |
-| 恢复出厂设置 | sRGB 钳制 + 所有模式回默认参数 |
-| 自定义调色 | 每个模式一页，显示该模式真实参数（亮度/对比/伽马/RGB/色温），可改；恢复本模式默认 |
-| 恢复最佳设置 | sRGB + 开钳制 + 清掉所有微调 |
-| 掉 LUT 重刷 | 3 秒看门狗 + 唤醒/解锁/显示变化事件 |
-| 钳制守护 | 每 60 秒检查 msovideo_srgb，没运行就拉起 |
-| 语言 | 中文 / English，立即生效并记住 |
-| 关于 | 用途说明、LUT+钳制原理、能力与限制、**怎么判断我的屏要不要钳**、**游戏里要注意** |
-| ICC | 显示当前配置 + 打开 Windows 颜色管理 |
-
-## 编译
-
-```powershell
-.\build.ps1
-# 或手动：
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /target:winexe /optimize+ `
-  /win32manifest:app.manifest /win32icon:foxcolor.ico `
-  /resource:foxcolor.ico,foxcolor.ico /out:FoxColor.exe `
-  /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll FoxColor.cs
-```
+> 提示：AdobeRGB / P3 只有支持色彩管理的软件才显示正确；游戏和多数程序按 sRGB 输出，用 P3/Adobe 反而偏艳。
 
 ## 命令行
 
 ```
-FoxColor.exe                      托盘常驻
-FoxColor.exe -minimize            同上（自启用）
-FoxColor.exe --diag               自检，写 diag.txt
-FoxColor.exe --panel-test         无头验证面板构建
-FoxColor.exe --panel-shot <png>   面板截图
-FoxColor.exe --panel-shot-adj <png>  展开调色面板截图
-FoxColor.exe --adj-test           验证自定义调色应用/持久化
-FoxColor.exe --menu-test          无头验证菜单并导出全文
-FoxColor.exe --about              打印「关于」全文
-FoxColor.exe --autostart on|off   开机自启
-FoxColor.exe --clamp status|on|off  钳制开关（off 会恢复 sRGB 关联）
-FoxColor.exe --clamp-auto on|off  随 FoxColor 启动钳制工具
-FoxColor.exe --preset <id>        钳制工具 preset（none 清空）
-FoxColor.exe --lang zh|en         切换界面语言
-FoxColor.exe --set-mode <id>      预设下次启动的模式
+FoxColor.exe                 启动（托盘）
+FoxColor.exe -minimize       启动并隐藏面板
+FoxColor.exe --diag          输出诊断信息
+FoxColor.exe --about         打开关于窗口
+FoxColor.exe --lang zh|en    切换语言
+FoxColor.exe --set-mode <id> 预设下次启动的模式
+FoxColor.exe --autostart on|off
+FoxColor.exe --clamp status|on|off
+FoxColor.exe --panel-test / --adj-test / --target-test    自检
 ```
 
-## 目录
+## 从源码构建
 
-```
-FoxColor.cs     源码（单文件，~2100 行）
-app.manifest    DPI 感知清单
-foxcolor.ico    图标（7 个尺寸，内嵌 exe）
-build.ps1       编译脚本
-CHANGELOG.md    版本记录
-docs/           设计与验证记录
+```powershell
+# 需要 Windows 自带的 .NET Framework 4.x 编译器
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe `
+  /win32manifest:app.manifest /win32icon:foxcolor.ico /resource:foxcolor.ico,foxcolor.ico `
+  /out:FoxColor.exe /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll FoxColor.cs
 ```
 
-## 钳制与验证
+或直接运行 `build.ps1`。
 
-- 钳制工具：msovideo_srgb 2.0.4（`D:\AI\tools\msovideo_srgb`），走 MHC2。
-- 当前系统 ICC：`[SDR] BOE0A69#5&33c114f2&b&UID4355.icm`。
-- 与 MSI `TrueColor_sRGB_6500.icm` 对比：原色完全一致、TRC 差 0.001%、白点 Δxy 0.0003。
-- 详见 [docs/foxcolor-clamp-verify-20261202.md](docs/foxcolor-clamp-verify-20261202.md)。
+## 常见问题
 
-## 已知限制
+**切换模式时屏幕黑一下？** 只有在 sRGB ↔ AdobeRGB ↔ Display P3 之间切时会重启钳制工具换 target，是它重建 ICC profile，1–2 秒。其他档是瞬切。
 
-1. LUT 只调 gamma/色温/亮度/对比，改不了色域；AdobeRGB / Display P3 的真色域要在 msovideo_srgb 里换 target。
-2. HDR 开启时 Windows 会忽略 LUT。
-3. 只对主显示器生效。
-4. ICC 自动关联未实现，用 Windows 颜色管理手动管。
-5. 真钳制依赖第三方 GPLv3 程序，独立进程调用，本仓库不含其代码。
+**抗蓝光偏暖？** 5500K 白点，正常。
 
+**卸载？** 删掉 exe，托盘菜单关掉「开机自启」即可。没有安装程序，不写系统目录。
 
+**改了 LUT 会不会伤屏？** 只是显示输出校正，不改硬件；重启/注销后系统会恢复。
 
+## 许可
 
+MIT（见 LICENSE）。`msovideo_srgb` 是独立的 GPLv3 项目，本项目只调用它，不包含其代码。
 
+---
 
+## English
 
+FoxColor is a tiny tray-based color mode switcher for Windows, inspired by MSI True Color's modes. Single-file C# WinForms, no installer, portable.
 
+- 8 modes with per-mode brightness / contrast / gamma / RGB / temperature
+- Optional real gamut clamp (sRGB / Display P3 / AdobeRGB) via [msovideo_srgb](https://github.com/guzenco/msovideo_srgb/releases)
+- Tray, autostart, re-applies LUT after sleep/unlock/display changes
+- No admin required; settings in `%APPDATA%\FoxColor\`
 
-
-
-
-
-
-
+Download `FoxColor.exe` from Releases and run it. MIT licensed.
