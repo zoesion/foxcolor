@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.20";   // 每次发版 +0.01
+        public const string Version = "2.21";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -690,6 +690,7 @@ namespace FoxColor
             new ModeDef("p3",      "Display P3", "Display P3",          "P3",     "P3",       1.00, 6500, 1.00, 1.00),
             new ModeDef("office",  "文书处理",   "Office",              "文书",   "Office",   0.97, 6500, 1.02, 0.96),
             new ModeDef("movie",   "电影",       "Movie",               "电影",   "Movie",    1.05, 6800, 0.98, 1.10),
+            new ModeDef("custom",  "自定义",     "Custom",              "自定义", "Custom",   1.00, 6500, 1.00, 1.00),
             new ModeDef("default", "恢复默认",   "Reset (clear LUT)",   "默认",   "Default",  1.00, 6500, 1.00, 1.00),
         };
 
@@ -1592,6 +1593,12 @@ namespace FoxColor
         }
     }
 
+    // 双缓冲窗口，减少重绘闪烁
+    class BufferedForm : Form
+    {
+        public BufferedForm() { DoubleBuffered = true; }
+    }
+
     // ---------------- 托盘应用 ----------------
 
     class TrayApp : ApplicationContext
@@ -1838,13 +1845,14 @@ namespace FoxColor
         TrackBar _tbB, _tbC, _tbG, _tbR, _tbGG, _tbBB, _tbT;
         Label _lbB, _lbC, _lbG, _lbR, _lbGG, _lbBB, _lbT;
         Panel _adjPanel;
+        Label _adjTitle;
         Label _hintLabel;
 
         void ShowPanel()
         {
             if (_panelForm != null && !_panelForm.IsDisposed) { _panelForm.Activate(); return; }
 
-            var f = new Form();
+            var f = new BufferedForm();
             _panelForm = f;
             f.Text = "FoxColor V" + Program.Version;
             f.Icon = Program.AppIcon(32);
@@ -1859,7 +1867,7 @@ namespace FoxColor
             }
             catch { _uiScale = 1f; }
 
-            f.ClientSize = new Size(S(780), S(270));
+            f.ClientSize = new Size(S(780), S(480));
             try { f.Font = new Font("Microsoft YaHei UI", 9F); } catch { }
 
             var body = new Panel();
@@ -1972,7 +1980,7 @@ namespace FoxColor
 
             // ---- 磁贴 ----
             _panelTiles = new List<TileControl>();
-            int tileW = S(98), tileH = S(110), gap = S(8), x0 = S(20);
+            int tileW = S(86), tileH = S(110), gap = S(7), x0 = S(20);
             for (int i = 0; i < Modes.All.Length; i++)
             {
                 ModeDef m = Modes.All[i];
@@ -1997,7 +2005,7 @@ namespace FoxColor
             {
                 bool show = !(_adjPanel != null && _adjPanel.Visible);
                 if (_adjPanel != null) _adjPanel.Visible = show;
-                f.ClientSize = new Size(S(780), S(270) + (show ? S(200) : 0));
+                f.ClientSize = new Size(S(780), show ? S(480) : S(294));
                 if (_hintLabel != null) _hintLabel.Top = show ? S(424) : S(232);
             };
             body.Controls.Add(adjBtn);
@@ -2031,26 +2039,32 @@ namespace FoxColor
             _adjPanel = new Panel();
             _adjPanel.BackColor = Color.FromArgb(248, 250, 253);
             _adjPanel.SetBounds(S(20), S(232), S(740), S(186));
-            _adjPanel.Visible = false;
+            _adjPanel.Visible = true;
             body.Controls.Add(_adjPanel);
 
-            _tbB = MakeSlider(_adjPanel, Lang.T("亮度", "Brightness"), 10, 6, _adj.B, out _lbB,
+            _adjTitle = new Label();
+            _adjTitle.Font = new Font(f.Font.FontFamily, 10F, FontStyle.Bold);
+            _adjTitle.ForeColor = Color.FromArgb(41, 121, 255);
+            _adjTitle.SetBounds(S(10), S(4), S(500), S(22));
+            _adjPanel.Controls.Add(_adjTitle);
+
+            _tbB = MakeSlider(_adjPanel, Lang.T("亮度", "Brightness"), 10, 30, _adj.B, out _lbB,
                 delegate(int v) { _adj.B = v; });
-            _tbC = MakeSlider(_adjPanel, Lang.T("对比", "Contrast"), 10, 42, _adj.C, out _lbC,
+            _tbC = MakeSlider(_adjPanel, Lang.T("对比", "Contrast"), 10, 66, _adj.C, out _lbC,
                 delegate(int v) { _adj.C = v; });
-            _tbG = MakeSlider(_adjPanel, Lang.T("伽玛", "Gamma"), 10, 78, _adj.G, out _lbG,
+            _tbG = MakeSlider(_adjPanel, Lang.T("伽玛", "Gamma"), 10, 102, _adj.G, out _lbG,
                 delegate(int v) { _adj.G = v; });
-            _tbR = MakeSlider(_adjPanel, Lang.T("红色", "Red"), 10, 114, _adj.R, out _lbR,
+            _tbR = MakeSlider(_adjPanel, Lang.T("红色", "Red"), 10, 138, _adj.R, out _lbR,
                 delegate(int v) { _adj.R = v; });
 
-            _tbGG = MakeSlider(_adjPanel, Lang.T("绿色", "Green"), 390, 6, _adj.GG, out _lbGG,
+            _tbGG = MakeSlider(_adjPanel, Lang.T("绿色", "Green"), 390, 30, _adj.GG, out _lbGG,
                 delegate(int v) { _adj.GG = v; });
-            _tbBB = MakeSlider(_adjPanel, Lang.T("蓝色", "Blue"), 390, 42, _adj.BB, out _lbBB,
+            _tbBB = MakeSlider(_adjPanel, Lang.T("蓝色", "Blue"), 390, 66, _adj.BB, out _lbBB,
                 delegate(int v) { _adj.BB = v; });
-            _tbT = MakeSlider(_adjPanel, Lang.T("色温", "Temp"), 390, 78, _adj.T, out _lbT,
+            _tbT = MakeSlider(_adjPanel, Lang.T("色温", "Temp"), 390, 102, _adj.T, out _lbT,
                 delegate(int v) { _adj.T = v; });
 
-            var adjReset = PanelButton(Lang.T("重置本模式", "Reset this mode"), S(390), S(132), S(150));
+            var adjReset = PanelButton(Lang.T("恢复本模式默认", "Reset this mode"), S(390), S(146), S(160));
             adjReset.Click += delegate
             {
                 _adj.Reset();
@@ -2064,7 +2078,7 @@ namespace FoxColor
             _hintLabel.Text = Lang.T("钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
                 "No need to touch the clamp tool; toggle it here. LUT handles gamma/white point only.");
             _hintLabel.ForeColor = Color.Gray;
-            _hintLabel.SetBounds(S(20), S(232), S(740), S(20));
+            _hintLabel.SetBounds(S(20), S(424), S(740), S(20));
             body.Controls.Add(_hintLabel);
 
             f.FormClosed += delegate
@@ -2073,6 +2087,7 @@ namespace FoxColor
                 _panelTiles = null;
                 _panelClamp = null;
                 _adjPanel = null;
+                _adjTitle = null;
                 _hintLabel = null;
                 _tbB = _tbC = _tbG = _tbR = _tbGG = _tbBB = _tbT = null;
             };
@@ -2126,6 +2141,8 @@ namespace FoxColor
         void LoadAdjSliders()
         {
             if (_tbB == null) return;
+            if (_adjTitle != null)
+                _adjTitle.Text = Modes.Get(_mode).Label + Lang.T(" · 模式设置", " · mode settings");
             _loadingAdj = true;
             _tbB.Value = _adj.B;
             _tbC.Value = _adj.C;
@@ -2281,6 +2298,12 @@ namespace FoxColor
                                 }
                             }
                             break;
+                        case "custom":
+                            g.DrawEllipse(pen, 6, 6, 28, 28);
+                            using (var b = new SolidBrush(red)) g.FillEllipse(b, 12, 12, 6, 6);
+                            using (var b = new SolidBrush(green)) g.FillEllipse(b, 22, 12, 6, 6);
+                            using (var b = new SolidBrush(blue)) g.FillEllipse(b, 17, 22, 6, 6);
+                            break;
                     }
                 }
             }
@@ -2382,7 +2405,7 @@ namespace FoxColor
         {
             if (_about != null && !_about.IsDisposed) { _about.Activate(); return; }
 
-            var f = new Form();
+            var f = new BufferedForm();
             f.Text = Lang.T("关于 FoxColor", "About FoxColor");
             f.Icon = Program.AppIcon(32);
             f.StartPosition = FormStartPosition.CenterScreen;
@@ -2521,7 +2544,7 @@ namespace FoxColor
             ModeDef m = Modes.Get(id);
             ushort[] ramp = Modes.BuildRamp(m, _adj);
             _watchdog = false;
-            bool ok = Gamma.ApplySmooth(ramp, 140);
+            bool ok = Gamma.ApplySmooth(ramp, 240);
             _expected = (id == "default") ? null : ramp;
             _watchdog = ok;
             if (!ok && id != "default")
@@ -2657,11 +2680,11 @@ namespace FoxColor
             try
             {
                 ShowPanel();
-                if (showAdj && _adjPanel != null)
+                if (_adjPanel != null)
                 {
-                    _adjPanel.Visible = true;
-                    _panelForm.ClientSize = new Size(S(780), S(470));
-                    if (_hintLabel != null) _hintLabel.Top = S(424);
+                    _adjPanel.Visible = showAdj;
+                    _panelForm.ClientSize = new Size(S(780), showAdj ? S(480) : S(294));
+                    if (_hintLabel != null) _hintLabel.Top = showAdj ? S(424) : S(232);
                 }
                 // 让第二个磁贴进入悬停态，截图里能看到动效
                 if (_panelTiles != null && _panelTiles.Count > 1) _panelTiles[1].HoverPreview = 1f;
@@ -2876,6 +2899,12 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
+
 
 
 
