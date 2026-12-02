@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.26";   // 每次发版 +0.01
+        public const string Version = "2.27";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1765,6 +1765,7 @@ namespace FoxColor
         volatile bool _clampBusy;
         static readonly object _clampLock = new object();
         bool _starting = true;
+        int _presetIdx = -1;   // 我们最后一次启动钳制工具用的 preset 下标
         bool _exiting;
 
         public TrayApp(bool minimize, bool testMode = false)
@@ -1820,6 +1821,11 @@ namespace FoxColor
                 if (string.IsNullOrEmpty(preset)) preset = Config.ClampPreset;
                 string detail;
                 bool ok = Clamp.Start(exe, preset, out detail);
+                if (ok)
+                {
+                    int pi;
+                    if (!string.IsNullOrEmpty(preset) && int.TryParse(preset, out pi)) _presetIdx = pi - 1;
+                }
                 Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
             }
         }
@@ -2105,6 +2111,7 @@ namespace FoxColor
             msTarget.Click += delegate
             {
                 Config.TargetAuto = !Config.TargetAuto;
+                msTarget.Checked = Config.TargetAuto;
                 Log.Write("clamp", "target_auto=" + Config.TargetAuto);
                 if (Config.TargetAuto) PrepareTarget();
             };
@@ -2367,14 +2374,19 @@ namespace FoxColor
                     if (_mode != mode) return;
                     int target = mode == "adobe" ? 2 : (mode == "p3" ? 1 : 0);
                     int idx = Clamp.FindPresetIndex(target);
-                    if (idx < 0 || Clamp.ActivePreset() == idx) return;
+                    if (idx < 0) return;
+                    int cur = _presetIdx >= 0 ? _presetIdx : Clamp.ActivePreset();
+                    if (cur == idx) return;
                     string exe = Clamp.FindTool();
                     if (exe == null) return;
                     string d;
                     Clamp.Stop(out d);
                     System.Threading.Thread.Sleep(300);
                     if (Clamp.Start(exe, (idx + 1).ToString(), out d))
+                    {
+                        _presetIdx = idx;
                         Log.Write("clamp", "target=" + target + " preset=" + (idx + 1) + " mode=" + mode);
+                    }
                 }
             });
         }
@@ -2400,11 +2412,15 @@ namespace FoxColor
                     Log.Write("clamp", "presets: " + d1);
                 }
                 if (idx < 0) return;
-                if (Clamp.IsRunning() && Icc.IsClamped() && Clamp.ActivePreset() == idx) return;
+                int cur = _presetIdx >= 0 ? _presetIdx : Clamp.ActivePreset();
+                if (Clamp.IsRunning() && Icc.IsClamped() && cur == idx) return;
                 if (Clamp.IsRunning()) { string d; Clamp.Stop(out d); System.Threading.Thread.Sleep(300); }
                 string det;
                 if (Clamp.Start(exe, (idx + 1).ToString(), out det))
+                {
+                    _presetIdx = idx;
                     Log.Write("clamp", "start target=" + want + " preset=" + (idx + 1));
+                }
             }
         }
 
@@ -2499,6 +2515,12 @@ namespace FoxColor
                 bool ok;
                 try { lock (_clampLock) { ok = Clamp.SetEnabled(on, on ? DesiredPresetArg() : null, out detail); } }
                 catch (Exception ex) { ok = false; detail = ex.GetType().Name + ": " + ex.Message; }
+                if (ok && on)
+                {
+                    int pi;
+                    string pa = DesiredPresetArg();
+                    if (pa != null && int.TryParse(pa, out pi)) _presetIdx = pi - 1;
+                }
                 _clampMsg = (ok
                     ? (on ? Lang.T("钳制已开启", "clamp enabled") : Lang.T("钳制已关闭，ICC 恢复 sRGB", "clamp disabled, ICC restored"))
                     : Lang.T("钳制切换失败：", "clamp toggle failed: "))
@@ -3274,6 +3296,10 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
 
 
 
