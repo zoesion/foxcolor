@@ -18,7 +18,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.23";   // 每次发版 +0.01
+        public const string Version = "2.24";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1876,6 +1876,7 @@ namespace FoxColor
 
         TrackBar _tbB, _tbC, _tbG, _tbR, _tbGG, _tbBB, _tbT;
         Label _lbB, _lbC, _lbG, _lbR, _lbGG, _lbBB, _lbT;
+        ToolStripMenuItem _menuMode;
         Panel _adjPanel;
         Label _adjTitle;
         Label _hintLabel;
@@ -1921,6 +1922,7 @@ namespace FoxColor
                 if (md.Id == "default") continue;
                 var mi = new ToolStripMenuItem(md.Label);
                 mi.Checked = (_mode == md.Id);
+                mi.Tag = md.Id;
                 string id = md.Id;
                 mi.Click += delegate { SelectMode(id); };
                 mMode.DropDownItems.Add(mi);
@@ -1930,6 +1932,7 @@ namespace FoxColor
             mReset.Click += delegate { SelectMode("default"); };
             mMode.DropDownItems.Add(mReset);
             menu.Items.Add(mMode);
+            _menuMode = mMode;
 
             var mClamp = new ToolStripMenuItem(Lang.T("钳制", "Clamp"));
             var mcOn = new ToolStripMenuItem(Lang.T("开启（sRGB）", "Enable (sRGB)"));
@@ -2104,6 +2107,7 @@ namespace FoxColor
             _hintLabel.ForeColor = Color.Gray;
             _hintLabel.SetBounds(S(20), S(424), S(740), S(20));
             body.Controls.Add(_hintLabel);
+            UpdateHint();
 
             f.FormClosed += delegate
             {
@@ -2230,6 +2234,30 @@ namespace FoxColor
             SaveState();
             BuildMenu();
             LoadAdjSliders();
+        }
+
+        void UpdateModeMenu()
+        {
+            if (_menuMode == null) return;
+            foreach (ToolStripItem it in _menuMode.DropDownItems)
+            {
+                var mi = it as ToolStripMenuItem;
+                if (mi == null || mi.Tag == null) continue;
+                mi.Checked = ((string)mi.Tag == _mode);
+            }
+        }
+
+        void UpdateHint()
+        {
+            if (_hintLabel == null) return;
+            if (_mode == "adobe" || _mode == "p3")
+                _hintLabel.Text = Lang.T(
+                    "该档是色域模式：LUT 改不了色域，需在钳制工具里把 target 切成 AdobeRGB / Display P3，否则和 sRGB 看起来一样。",
+                    "This is a gamut mode: a LUT cannot change gamut. Set the clamp target to AdobeRGB / Display P3, otherwise it looks the same as sRGB.");
+            else
+                _hintLabel.Text = Lang.T(
+                    "钳制工具不用动它的设置；这里开/关即可。LUT 只管 gamma/色温，切色域要靠钳制。",
+                    "No need to touch the clamp tool; toggle it here. LUT handles gamma/white point only.");
         }
 
         void UpdateTiles()
@@ -2629,6 +2657,8 @@ namespace FoxColor
             _lastAction = "已应用 " + m.Label;
             _icon.Text = Tip();
             UpdateTiles();
+            UpdateModeMenu();
+            UpdateHint();
 
             if (reason != "启动" && reason != "手动")
             {
@@ -2810,6 +2840,18 @@ namespace FoxColor
                 int hlWrong = 0;
                 foreach (TileControl b in _panelTiles)
                     if (b.Selected && b.ModeId != "movie") hlWrong++;
+                int mc = 0, mcWrong = 0;
+                if (_menuMode != null)
+                {
+                    foreach (ToolStripItem it in _menuMode.DropDownItems)
+                    {
+                        var mi = it as ToolStripMenuItem;
+                        if (mi == null || mi.Tag == null) continue;
+                        if (!mi.Checked) continue;
+                        mc++;
+                        if ((string)mi.Tag != "movie") mcWrong++;
+                    }
+                }
                 SelectMode("srgb");
                 Application.DoEvents();
 
@@ -2818,7 +2860,8 @@ namespace FoxColor
                 _panelTiles = null;
                 if (f != null) { f.Close(); f.Dispose(); }
                 return "panel ok controls=" + controls + " tiles=" + tiles + " size=" + size
-                    + " icon=" + Program.IconSource + " hlMovie=" + hl + " hlWrong=" + hlWrong;
+                    + " icon=" + Program.IconSource + " hlMovie=" + hl + " hlWrong=" + hlWrong
+                    + " menuChecked=" + mc + " menuWrong=" + mcWrong;
             }
             catch (Exception ex)
             {
@@ -2984,6 +3027,9 @@ namespace FoxColor
         }
     }
 }
+
+
+
 
 
 
