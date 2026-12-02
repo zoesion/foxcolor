@@ -1,0 +1,7 @@
+*.exe
+*.bak
+*.pdb
+*.log
+data/
+diag.txt
+cli.txt

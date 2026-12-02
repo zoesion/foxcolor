@@ -1,0 +1,1605 @@
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// 单文件 C#，无控制台窗口，托盘常驻。
+// V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace FoxColor
+{
+    static class Program
+    {
+        public const string Version = "2.1.0";
+        static Mutex _mutex;
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            Log.Init();
+            try
+            {
+                Run(args);
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    ConsoleHelper.Attach();
+                    Console.WriteLine("FoxColor error: " + ex);
+                    Directory.CreateDirectory(Paths.DataDir());
+                    File.WriteAllText(Path.Combine(Paths.DataDir(), "cli.txt"), "EX " + ex, Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
+
+        static void Run(string[] args)
+        {
+            bool diag = Has(args, "--diag");
+            bool minimize = Has(args, "-minimize") || Has(args, "/minimize");
+
+            string clamp = ArgValue(args, "--clamp");
+            if (clamp != null)
+            {
+                Finish(ClampCli(clamp));
+                return;
+            }
+
+            string preset = ArgValue(args, "--preset");
+            if (preset != null)
+            {
+                Config.ClampPreset = preset == "none" ? "" : preset;
+                Finish("clamp preset=" + (Config.ClampPreset == "" ? "(none)" : Config.ClampPreset));
+                return;
+            }
+
+            string clampAuto = ArgValue(args, "--clamp-auto");
+            if (clampAuto != null)
+            {
+                Config.ClampAuto = !(clampAuto == "off" || clampAuto == "0");
+                Finish("clamp_auto=" + (Config.ClampAuto ? "on" : "off"));
+                return;
+            }
+
+            string auto = ArgValue(args, "--autostart");
+            if (auto != null)
+            {
+                bool on = !(auto == "off" || auto == "0");
+                string detail;
+                bool ok = Autostart.Set(on, out detail);
+                Finish((ok ? "autostart=" : "autostart-failed=") + (on ? "on" : "off") + " " + detail);
+                return;
+            }
+
+            if (diag)
+            {
+                ConsoleHelper.Attach();
+                Diag.Run();
+                return;
+            }
+
+            if (Has(args, "--menu-test"))
+            {
+                var probe = new TrayApp(false);
+                Finish(probe.SelfTest());
+                probe.ShutdownForTest();
+                return;
+            }
+
+            // 未知的 -- 选项：不进入托盘，避免误启动
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (args[i].StartsWith("--"))
+                {
+                    Finish("unknown option " + args[i] + " (use --diag/--clamp/--autostart)");
+                    return;
+                }
+            }
+
+            // 单实例：第二个进程直接退出，避免两个看门狗互相覆盖 LUT
+            bool created;
+            _mutex = new Mutex(true, @"Local\FoxColor.Tray.V2", out created);
+            if (!created)
+            {
+                Finish("already running");
+                return;
+            }
+
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+            {
+                Log.Write("crash", "UI: " + e.Exception);
+            };
+            AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+            {
+                Log.Write("crash", "appdomain: " + e.ExceptionObject);
+            };
+
+            Application.EnableVisualStyles();
+            Application.Run(new TrayApp(minimize));
+        }
+
+        static string ClampCli(string action)
+        {
+            action = (action ?? "").Trim().ToLowerInvariant();
+            string exe = Clamp.FindTool();
+            bool running = Clamp.IsRunning();
+            if (action == "status")
+                return "clamp tool=" + (exe == null ? "none" : exe) + " running=" + running
+                    + " driver=" + Clamp.NvidiaVersion(Clamp.DriverVersion());
+
+            if (action == "on")
+            {
+                if (exe == null) return "clamp FAIL 未安装（先打开下载页安装）";
+                if (running) return "clamp already running " + exe;
+                string detail;
+                bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
+                return (ok ? "clamp started " : "clamp FAIL ") + detail;
+            }
+            if (action == "off")
+            {
+                if (!running) return "clamp not running";
+                string detail;
+                bool ok = Clamp.Stop(out detail);
+                return (ok ? "clamp stopped " : "clamp FAIL ") + detail;
+            }
+            return "usage: --clamp status|on|off";
+        }
+
+        static void Finish(string text)
+        {
+            ConsoleHelper.Attach();
+            Console.WriteLine(text);
+            try
+            {
+                Directory.CreateDirectory(Paths.DataDir());
+                File.WriteAllText(Path.Combine(Paths.DataDir(), "cli.txt"), text, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        static bool Has(string[] args, string key)
+        {
+            for (int i = 0; i < args.Length; i++)
+                if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static string ArgValue(string[] args, string key)
+        {
+            for (int i = 0; i < args.Length - 1; i++)
+                if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+            return null;
+        }
+    }
+
+    static class ConsoleHelper
+    {
+        [DllImport("kernel32.dll")]
+        static extern bool AttachConsole(int pid);
+
+        public static void Attach()
+        {
+            try
+            {
+                AttachConsole(-1);
+                var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+                stdout.AutoFlush = true;
+                Console.SetOut(stdout);
+            }
+            catch { }
+        }
+    }
+
+    static class Paths
+    {
+        static string _resolved;
+
+        public static string DataDir()
+        {
+            if (_resolved != null) return _resolved;
+            string env = Environment.GetEnvironmentVariable("FOXCOLOR_HOME");
+            if (!string.IsNullOrEmpty(env)) { _resolved = env; return env; }
+
+            string appData = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FoxColor");
+            if (Writable(appData)) { _resolved = appData; return appData; }
+
+            string local = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FoxColor");
+            if (Writable(local)) { _resolved = local; return local; }
+
+            try
+            {
+                string beside = Path.Combine(Path.GetDirectoryName(ExePath()), "data");
+                if (Writable(beside)) { _resolved = beside; return beside; }
+            }
+            catch { }
+
+            _resolved = appData;
+            return appData;
+        }
+
+        static bool Writable(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".write_probe");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static string ExePath()
+        {
+            try { return Application.ExecutablePath; }
+            catch { return Process.GetCurrentProcess().MainModule.FileName; }
+        }
+    }
+
+    static class Log
+    {
+        static readonly object _lock = new object();
+        public static string FilePath;
+
+        public static void Init()
+        {
+            try
+            {
+                string dir = Paths.DataDir();
+                Directory.CreateDirectory(dir);
+                FilePath = Path.Combine(dir, "foxcolor.log");
+                var fi = new FileInfo(FilePath);
+                if (fi.Exists && fi.Length > 256 * 1024)
+                {
+                    try
+                    {
+                        string bak = FilePath + ".1";
+                        if (File.Exists(bak)) File.Delete(bak);
+                        File.Move(FilePath, bak);
+                    }
+                    catch { }
+                }
+            }
+            catch { FilePath = null; }
+        }
+
+        public static void Write(string tag, string msg)
+        {
+            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " [" + tag + "] " + msg;
+            lock (_lock)
+            {
+                try
+                {
+                    if (FilePath != null) File.AppendAllText(FilePath, line + Environment.NewLine, Encoding.UTF8);
+                }
+                catch { }
+            }
+        }
+
+        public static string Tail(int lines)
+        {
+            try
+            {
+                if (FilePath == null || !File.Exists(FilePath)) return "";
+                string[] all = File.ReadAllLines(FilePath, Encoding.UTF8);
+                int start = Math.Max(0, all.Length - lines);
+                var sb = new StringBuilder();
+                for (int i = start; i < all.Length; i++) sb.AppendLine(all[i]);
+                return sb.ToString();
+            }
+            catch { return ""; }
+        }
+    }
+
+    // ---------------- 面板识别（EDID） ----------------
+
+    class PanelInfo
+    {
+        public string Manufacturer = "";
+        public string Model = "";
+        public string Serial = "";
+        public int ProductCode;
+        public int Week, Year;
+        public int WidthCm, HeightCm;
+        public double Gamma = 2.2;
+        public int EdidSize;
+        public int CurWidth, CurHeight, CurRefresh;
+        public string Gpu = "";
+
+        public string SizeInch()
+        {
+            if (WidthCm <= 0 || HeightCm <= 0) return "";
+            double d = Math.Sqrt(WidthCm * WidthCm + HeightCm * HeightCm) / 2.54;
+            return d.ToString("0.0") + "\"";
+        }
+
+        public string Resolution()
+        {
+            if (CurWidth <= 0) return "";
+            return CurWidth + "×" + CurHeight;
+        }
+
+        public string Summary()
+        {
+            string s = Manufacturer + " " + Model;
+            if (!string.IsNullOrEmpty(Serial)) s += " " + Serial;
+            if (SizeInch() != "") s += " " + SizeInch();
+            return s.Trim();
+        }
+
+        // ---------- 读取 EDID ----------
+        public static PanelInfo Load()
+        {
+            var p = new PanelInfo();
+            try
+            {
+                using (var root = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\DISPLAY"))
+                {
+                    if (root != null)
+                    {
+                        byte[] best = null;
+                        foreach (string vendor in root.GetSubKeyNames())
+                        {
+                            using (var vk = root.OpenSubKey(vendor))
+                            {
+                                if (vk == null) continue;
+                                foreach (string inst in vk.GetSubKeyNames())
+                                {
+                                    using (var ik = vk.OpenSubKey(inst + @"\Device Parameters"))
+                                    {
+                                        if (ik == null) continue;
+                                        byte[] edid = ik.GetValue("EDID") as byte[];
+                                        if (edid == null || edid.Length < 128) continue;
+                                        if (best == null || edid.Length > best.Length) best = edid;
+                                    }
+                                }
+                            }
+                        }
+                        if (best != null) p.ParseEdid(best);
+                    }
+                }
+            }
+            catch { }
+
+            p.LoadCurrentMode();
+            p.LoadGpu();
+            return p;
+        }
+
+        void LoadCurrentMode()
+        {
+            try
+            {
+                var dm = new Native.DEVMODE();
+                dm.dmSize = (ushort)Marshal.SizeOf(typeof(Native.DEVMODE));
+                if (Native.EnumDisplaySettingsW(null, Native.ENUM_CURRENT_SETTINGS, ref dm))
+                {
+                    CurWidth = (int)dm.dmPelsWidth;
+                    CurHeight = (int)dm.dmPelsHeight;
+                    CurRefresh = (int)dm.dmDisplayFrequency;
+                }
+            }
+            catch { }
+        }
+
+        void LoadGpu()
+        {
+            try
+            {
+                var dd = new Native.DISPLAY_DEVICE();
+                dd.cb = Marshal.SizeOf(typeof(Native.DISPLAY_DEVICE));
+                if (Native.EnumDisplayDevicesW(null, 0, ref dd, 0)) Gpu = dd.DeviceString;
+            }
+            catch { }
+        }
+
+        void ParseEdid(byte[] e)
+        {
+            EdidSize = e.Length;
+            // 厂商 ID: 大端 15 位，5 位一组
+            int mfr = (e[8] << 8) | e[9];
+            char c1 = (char)('A' + ((mfr >> 10) & 0x1F) - 1);
+            char c2 = (char)('A' + ((mfr >> 5) & 0x1F) - 1);
+            char c3 = (char)('A' + (mfr & 0x1F) - 1);
+            Manufacturer = ("" + c1 + c2 + c3).Trim();
+            ProductCode = e[10] | (e[11] << 8);
+            Week = e[16];
+            Year = 1990 + e[17];
+            WidthCm = e[21];
+            HeightCm = e[22];
+            if (e[23] > 0 && e[23] != 0xFF) Gamma = (e[23] + 100) / 100.0;
+
+            // 4 个 18 字节描述符
+            for (int off = 54; off <= 108; off += 18)
+            {
+                if (e[off] != 0 || e[off + 1] != 0 || e[off + 2] != 0) continue;
+                byte tag = e[off + 3];
+                string s = AsciiString(e, off + 5, 13);
+                if (tag == 0xFE || tag == 0xFC)
+                {
+                    if (s.Length > Model.Length) Model = s;
+                }
+                else if (tag == 0xFF)
+                {
+                    Serial = s;
+                }
+            }
+            if (Model.Length == 0)
+                Model = Manufacturer + string.Format(" {0:X4}", ProductCode);
+        }
+
+        static string AsciiString(byte[] data, int off, int len)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < len && off + i < data.Length; i++)
+            {
+                byte b = data[off + i];
+                if (b == 0x0A || b == 0x00) break;
+                if (b >= 32 && b < 127) sb.Append((char)b);
+            }
+            return sb.ToString().Trim();
+        }
+    }
+
+    // ---------------- 原生 API ----------------
+
+    static class Native
+    {
+        public const int ENUM_CURRENT_SETTINGS = -1;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool EnumDisplaySettingsW(string deviceName, int modeNum, ref DEVMODE devMode);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool EnumDisplayDevicesW(string device, uint devNum, ref DISPLAY_DEVICE dd, uint flags);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern bool SetDeviceGammaRamp(IntPtr hdc, ushort[] ramp);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        public static extern bool GetDeviceGammaRamp(IntPtr hdc, ushort[] ramp);
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        public static extern bool GetICMProfileW(IntPtr hdc, ref uint size, StringBuilder buf);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetDC(IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        public static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public int StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DEVMODE
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public ushort dmSpecVersion;
+            public ushort dmDriverVersion;
+            public ushort dmSize;
+            public ushort dmDriverExtra;
+            public uint dmFields;
+            public int dmPositionX;
+            public int dmPositionY;
+            public uint dmDisplayOrientation;
+            public uint dmDisplayFixedOutput;
+            public short dmColor;
+            public short dmDuplex;
+            public short dmYResolution;
+            public short dmTTOption;
+            public short dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public ushort dmLogPixels;
+            public uint dmBitsPerPel;
+            public uint dmPelsWidth;
+            public uint dmPelsHeight;
+            public uint dmDisplayFlags;
+            public uint dmDisplayFrequency;
+            public uint dmICMMethod;
+            public uint dmICMIntent;
+            public uint dmMediaType;
+            public uint dmDitherType;
+            public uint dmReserved1;
+            public uint dmReserved2;
+            public uint dmPanningWidth;
+            public uint dmPanningHeight;
+        }
+    }
+
+    // ---------------- 模式与 LUT ----------------
+
+    class ModeDef
+    {
+        public string Id, Label, Short;
+        public double Gamma, Contrast, Brightness;
+        public int Temp;
+
+        public ModeDef(string id, string label, string shortName, double gamma, int temp,
+                       double brightness, double contrast)
+        {
+            Id = id; Label = label; Short = shortName;
+            Gamma = gamma; Temp = temp; Brightness = brightness; Contrast = contrast;
+        }
+    }
+
+    static class Modes
+    {
+        public static readonly ModeDef[] All = new ModeDef[]
+        {
+            new ModeDef("srgb",  "sRGB（标准）",   "sRGB",   1.00, 6500, 1.00, 1.00),
+            new ModeDef("wide",  "广色域（原生）",  "广色域", 1.00, 6500, 1.00, 1.00),
+            new ModeDef("warm",  "暖色 6500K",     "暖色",   1.00, 6000, 0.99, 1.00),
+            new ModeDef("cool",  "冷色 9300K",     "冷色",   1.00, 9300, 1.00, 1.02),
+            new ModeDef("eye",   "护眼（低蓝光）",  "护眼",   1.05, 5500, 0.93, 0.95),
+            new ModeDef("game",  "游戏（高对比）",  "游戏",   0.92, 7000, 1.00, 1.12),
+            new ModeDef("movie", "电影（暖高对比）", "电影",   1.05, 6800, 0.98, 1.10),
+            new ModeDef("office", "办公（明亮柔和）", "办公",   0.97, 6500, 1.02, 0.96),
+            new ModeDef("default", "恢复默认",     "默认",   1.00, 6500, 1.00, 1.00),
+        };
+
+        public static ModeDef Get(string id)
+        {
+            for (int i = 0; i < All.Length; i++)
+                if (All[i].Id == id) return All[i];
+            return All[0];
+        }
+
+        public static bool Exists(string id)
+        {
+            for (int i = 0; i < All.Length; i++)
+                if (All[i].Id == id) return true;
+            return false;
+        }
+
+        public static string Label(string id) { return Get(id).Label; }
+        public static string Short(string id) { return Get(id).Short; }
+
+        // 色温增益（粗略黑体近似，按 5000~9300K 线性插值）
+        static readonly int[] TempK = { 5000, 5500, 6000, 6500, 7000, 8000, 9300 };
+        static readonly double[,] TempGain = new double[,] {
+            {1.00, 0.88, 0.76},
+            {1.00, 0.92, 0.82},
+            {1.00, 0.96, 0.89},
+            {1.00, 1.00, 1.00},
+            {0.97, 0.99, 1.00},
+            {0.93, 0.97, 1.00},
+            {0.87, 0.94, 1.00},
+        };
+
+        public static double[] Gains(int kelvin)
+        {
+            if (kelvin <= TempK[0]) return new double[] { TempGain[0, 0], TempGain[0, 1], TempGain[0, 2] };
+            int last = TempK.Length - 1;
+            if (kelvin >= TempK[last])
+                return new double[] { TempGain[last, 0], TempGain[last, 1], TempGain[last, 2] };
+            for (int i = 0; i < last; i++)
+            {
+                if (kelvin >= TempK[i] && kelvin <= TempK[i + 1])
+                {
+                    double t = (kelvin - TempK[i]) / (double)(TempK[i + 1] - TempK[i]);
+                    return new double[] {
+                        TempGain[i, 0] + (TempGain[i + 1, 0] - TempGain[i, 0]) * t,
+                        TempGain[i, 1] + (TempGain[i + 1, 1] - TempGain[i, 1]) * t,
+                        TempGain[i, 2] + (TempGain[i + 1, 2] - TempGain[i, 2]) * t };
+                }
+            }
+            return new double[] { 1, 1, 1 };
+        }
+
+        public static ushort[] BuildRamp(ModeDef m)
+        {
+            double[] g = Gains(m.Temp);
+            var ramp = new ushort[768];
+            for (int i = 0; i < 256; i++)
+            {
+                double x = i / 255.0;
+                if (Math.Abs(m.Gamma - 1.0) > 0.001) x = Math.Pow(x, m.Gamma);
+                x = (x - 0.5) * m.Contrast + 0.5;
+                x *= m.Brightness;
+                if (x < 0) x = 0;
+                if (x > 1) x = 1;
+                ramp[i] = Clamp16(x * g[0]);
+                ramp[256 + i] = Clamp16(x * g[1]);
+                ramp[512 + i] = Clamp16(x * g[2]);
+            }
+            // 端点保证不溢出且单调
+            ramp[255] = Clamp16(1.0 * g[0]);
+            ramp[511] = Clamp16(1.0 * g[1]);
+            ramp[767] = Clamp16(1.0 * g[2]);
+            return ramp;
+        }
+
+        static ushort Clamp16(double v)
+        {
+            if (v <= 0) return 0;
+            if (v >= 1) return 65535;
+            return (ushort)Math.Round(v * 65535.0);
+        }
+
+        public static ushort[] Identity()
+        {
+            var r = new ushort[768];
+            for (int i = 0; i < 256; i++)
+            {
+                ushort v = (ushort)(i * 257);
+                r[i] = v; r[256 + i] = v; r[512 + i] = v;
+            }
+            return r;
+        }
+    }
+
+    static class Gamma
+    {
+        public static ushort[] Read()
+        {
+            IntPtr dc = Native.GetDC(IntPtr.Zero);
+            try
+            {
+                var ramp = new ushort[768];
+                if (!Native.GetDeviceGammaRamp(dc, ramp)) return null;
+                return ramp;
+            }
+            catch { return null; }
+            finally { Native.ReleaseDC(IntPtr.Zero, dc); }
+        }
+
+        public static bool Apply(ushort[] ramp)
+        {
+            IntPtr dc = Native.GetDC(IntPtr.Zero);
+            try
+            {
+                if (!Native.SetDeviceGammaRamp(dc, ramp)) return false;
+                var check = new ushort[768];
+                if (!Native.GetDeviceGammaRamp(dc, check)) return true;   // 回读不可用时视为成功
+                return Same(check, ramp, 800);
+            }
+            catch { return false; }
+            finally { Native.ReleaseDC(IntPtr.Zero, dc); }
+        }
+
+        public static bool Same(ushort[] a, ushort[] b, int tol)
+        {
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int d = a[i] - b[i];
+                if (d < 0) d = -d;
+                if (d > tol) return false;
+            }
+            return true;
+        }
+
+        public static bool IsIdentity(ushort[] r)
+        {
+            return Same(r, Modes.Identity(), 300);
+        }
+
+        public static int MaxDiff(ushort[] a, ushort[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length) return 65535;
+            int max = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                int d = a[i] - b[i];
+                if (d < 0) d = -d;
+                if (d > max) max = d;
+            }
+            return max;
+        }
+    }
+
+    // ---------------- ICC ----------------
+
+    static class Icc
+    {
+        public const string ProfileDir = @"C:\Windows\System32\spool\drivers\color";
+        public static string Device = @"\\.\DISPLAY1";
+
+        public static void InitDevice()
+        {
+            try
+            {
+                for (uint i = 0; i < 8; i++)
+                {
+                    var dd = new Native.DISPLAY_DEVICE();
+                    dd.cb = Marshal.SizeOf(typeof(Native.DISPLAY_DEVICE));
+                    if (!Native.EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+                    if ((dd.StateFlags & 1) != 0) { Device = dd.DeviceName; return; }
+                }
+            }
+            catch { }
+        }
+
+        public static string Current()
+        {
+            IntPtr dc = Native.GetDC(IntPtr.Zero);
+            try
+            {
+                uint size = 0;
+                Native.GetICMProfileW(dc, ref size, null);
+                if (size == 0) return "";
+                var sb = new StringBuilder((int)size + 2);
+                if (!Native.GetICMProfileW(dc, ref size, sb)) return "";
+                return sb.ToString();
+            }
+            catch { return ""; }
+            finally { Native.ReleaseDC(IntPtr.Zero, dc); }
+        }
+
+        public static string CurrentName()
+        {
+            string p = Current();
+            return string.IsNullOrEmpty(p) ? "（无）" : Path.GetFileName(p);
+        }
+
+        public static List<string> List()
+        {
+            var list = new List<string>();
+            try
+            {
+                foreach (string f in Directory.GetFiles(ProfileDir, "*.icm"))
+                    list.Add(Path.GetFileName(f));
+                foreach (string f in Directory.GetFiles(ProfileDir, "*.icc"))
+                    list.Add(Path.GetFileName(f));
+            }
+            catch { }
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            return list;
+        }
+
+        // 说明：本机 WCS 关联接口（WcsAssociateColorProfileWithDevice）实测不改变
+        // 显示默认配置，且 per-user scope 会阻塞；因此不自动关联，改由 Windows
+        // 颜色管理（colorcpl.exe）完成，FoxColor 只负责显示与打开入口。
+        public static bool OpenColorManagement(out string detail)
+        {
+            detail = "";
+            try
+            {
+                Process.Start("colorcpl.exe");
+                detail = "已打开 Windows 颜色管理";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                detail = "打开失败：" + ex.Message;
+                return false;
+            }
+        }
+    }
+
+    // ---------------- 开机自启 ----------------
+
+    static class Autostart
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ValueName = "FoxColor";
+
+        public static bool IsOn()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey))
+                {
+                    if (k == null) return false;
+                    string v = k.GetValue(ValueName) as string;
+                    return !string.IsNullOrEmpty(v);
+                }
+            }
+            catch { return false; }
+        }
+
+        public static bool Set(bool on)
+        {
+            string detail;
+            return Set(on, out detail);
+        }
+
+        public static bool Set(bool on, out string detail)
+        {
+            detail = "";
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                {
+                    if (k == null) { detail = "无法打开 Run 键"; return false; }
+                    if (on)
+                        k.SetValue(ValueName, "\"" + Paths.ExePath() + "\" -minimize", RegistryValueKind.String);
+                    else
+                        k.DeleteValue(ValueName, false);
+                }
+                bool now = IsOn();
+                detail = "now=" + (now ? "on" : "off");
+                return now == on;
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                Log.Write("autostart", detail);
+                return false;
+            }
+        }
+    }
+
+    // ---------------- 本机配置（clamp 自动启动 / preset） ----------------
+
+    static class Config
+    {
+        static Dictionary<string, string> _map;
+
+        static Dictionary<string, string> Load()
+        {
+            if (_map != null) return _map;
+            _map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string p = Path.Combine(Paths.DataDir(), "config.txt");
+                if (File.Exists(p))
+                {
+                    foreach (string line in File.ReadAllLines(p, Encoding.UTF8))
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq <= 0) continue;
+                        _map[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+                    }
+                }
+            }
+            catch { }
+            return _map;
+        }
+
+        static void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Paths.DataDir());
+                var sb = new StringBuilder();
+                foreach (var kv in Load()) sb.AppendLine(kv.Key + "=" + kv.Value);
+                File.WriteAllText(Path.Combine(Paths.DataDir(), "config.txt"), sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static bool ClampAuto
+        {
+            get { string v; return Load().TryGetValue("clamp_auto", out v) && v == "1"; }
+            set { Load()["clamp_auto"] = value ? "1" : "0"; Save(); }
+        }
+
+        public static string ClampPreset
+        {
+            get { string v; return Load().TryGetValue("clamp_preset", out v) ? v : ""; }
+            set { Load()["clamp_preset"] = value ?? ""; Save(); }
+        }
+    }
+
+    // ---------------- 驱动/外部钳制工具 ----------------
+
+    static class Clamp
+    {
+        public static string DriverVersion()
+        {
+            try
+            {
+                using (var cls = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                {
+                    if (cls == null) return "";
+                    foreach (string sub in cls.GetSubKeyNames())
+                    {
+                        using (var k = cls.OpenSubKey(sub))
+                        {
+                            if (k == null) continue;
+                            string desc = k.GetValue("DriverDesc") as string;
+                            string ver = k.GetValue("DriverVersion") as string;
+                            if (desc != null && desc.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 && ver != null)
+                                return ver;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        // 32.0.16.2114 -> 621.14
+        public static string NvidiaVersion(string driverVersion)
+        {
+            if (string.IsNullOrEmpty(driverVersion)) return "";
+            var digits = new StringBuilder();
+            foreach (char c in driverVersion) if (c >= '0' && c <= '9') digits.Append(c);
+            string d = digits.ToString();
+            if (d.Length < 5) return "";
+            string tail = d.Substring(d.Length - 5);
+            return tail.Substring(0, tail.Length - 2) + "." + tail.Substring(tail.Length - 2);
+        }
+
+        public static bool DriverUnsupported(string nvVersion)
+        {
+            double v;
+            if (!double.TryParse(nvVersion, System.Globalization.NumberStyles.Float,
+                                 System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+            return v > 581.94;
+        }
+
+        public static bool DriverWarn(string nvVersion, string toolName)
+        {
+            if (string.IsNullOrEmpty(toolName)) return false;
+            double v;
+            if (!double.TryParse(nvVersion, System.Globalization.NumberStyles.Float,
+                                 System.Globalization.CultureInfo.InvariantCulture, out v)) return false;
+            if (toolName.IndexOf("msovideo", StringComparison.OrdinalIgnoreCase) >= 0)
+                return v > 581.94 && v < 595.0;
+            return v > 581.94;
+        }
+
+        public static string FindTool()
+        {
+            string[] names = new string[] { "msovideo_srgb.exe", "novideo_srgb.exe" };
+            string[] dirs = new string[]
+            {
+                @"D:\AI\tools\msovideo_srgb",
+                @"D:\AI\tools\novideo_srgb",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\msovideo_srgb"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\novideo_srgb"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"msovideo_srgb"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"novideo_srgb"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"msovideo_srgb"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"novideo_srgb"),
+            };
+            for (int d = 0; d < dirs.Length; d++)
+                for (int n = 0; n < names.Length; n++)
+                {
+                    try
+                    {
+                        string p = Path.Combine(dirs[d], names[n]);
+                        if (File.Exists(p)) return p;
+                    }
+                    catch { }
+                }
+
+            try
+            {
+                string[] roots = new string[] {
+                    @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                    @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" };
+                foreach (string root in roots)
+                {
+                    using (var k = Registry.LocalMachine.OpenSubKey(root))
+                    {
+                        if (k == null) continue;
+                        foreach (string sub in k.GetSubKeyNames())
+                        {
+                            using (var e = k.OpenSubKey(sub))
+                            {
+                                if (e == null) continue;
+                                string name = e.GetValue("DisplayName") as string;
+                                if (name == null) continue;
+                                if (name.IndexOf("novideo", StringComparison.OrdinalIgnoreCase) < 0 &&
+                                    name.IndexOf("msovideo", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                                string loc = e.GetValue("InstallLocation") as string;
+                                if (string.IsNullOrEmpty(loc)) continue;
+                                for (int n = 0; n < names.Length; n++)
+                                {
+                                    string exe = Path.Combine(loc, names[n]);
+                                    if (File.Exists(exe)) return exe;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool IsRunning()
+        {
+            try
+            {
+                string[] procs = new string[] { "msovideo_srgb", "novideo_srgb" };
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    Process[] ps = Process.GetProcessesByName(procs[i]);
+                    if (ps != null && ps.Length > 0) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool Start(string exe, string preset, out string detail)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exe, "-minimize");
+                if (!string.IsNullOrEmpty(preset)) psi.Arguments += " -preset=" + preset;
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetDirectoryName(exe);
+                var p = Process.Start(psi);
+                detail = "pid=" + (p == null ? "?" : p.Id.ToString()) + " args=" + psi.Arguments;
+                Log.Write("clamp", "start " + exe + " " + psi.Arguments);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                Log.Write("clamp", "start failed: " + detail);
+                return false;
+            }
+        }
+
+        public static bool Stop(out string detail)
+        {
+            try
+            {
+                int killed = 0;
+                string[] procs = new string[] { "msovideo_srgb", "novideo_srgb" };
+                for (int i = 0; i < procs.Length; i++)
+                {
+                    foreach (Process p in Process.GetProcessesByName(procs[i]))
+                    {
+                        try { p.Kill(); killed++; } catch { }
+                    }
+                }
+                detail = "killed=" + killed;
+                Log.Write("clamp", "stop " + detail);
+                return killed > 0;
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
+        public static string StatusLine()
+        {
+            string exe = FindTool();
+            if (exe == null) return "钳制工具：未安装";
+            return "钳制工具：" + Path.GetFileName(exe) + (IsRunning() ? "（运行中）" : "（未运行）");
+        }
+    }
+
+    // ---------------- 托盘应用 ----------------
+
+    class TrayApp : ApplicationContext
+    {
+        NotifyIcon _icon;
+        ContextMenuStrip _menu;
+        System.Windows.Forms.Timer _timer;
+        string _mode;
+        ushort[] _expected;
+        PanelInfo _panel;
+        int _reapplies;
+        string _lastReapply = "";
+        string _lastAction = "启动";
+        bool _watchdog = true;
+        volatile string _pending;
+        DateTime _windowStart = DateTime.Now;
+        int _burst;
+        bool _exiting;
+
+        public TrayApp(bool minimize)
+        {
+            Log.Init();
+            _panel = PanelInfo.Load();
+            Icc.InitDevice();
+            _mode = LoadState();
+
+            _icon = new NotifyIcon();
+            _icon.Icon = SystemIcons.Application;
+            _icon.Text = "FoxColor";
+            _icon.Visible = true;
+
+            _menu = new ContextMenuStrip();
+            _menu.ShowImageMargin = false;
+            _menu.Opening += delegate { BuildMenu(true); };
+            _icon.ContextMenuStrip = _menu;
+            BuildMenu();
+            ApplyMode(_mode, "启动");
+
+            _timer = new System.Windows.Forms.Timer();
+            _timer.Interval = 3000;
+            _timer.Tick += OnTick;
+            _timer.Start();
+
+            SystemEvents.PowerModeChanged += OnPower;
+            SystemEvents.SessionSwitch += OnSession;
+            SystemEvents.DisplaySettingsChanged += OnDisplay;
+
+            Log.Write("app", "V" + Program.Version + " 启动 · 面板 " + _panel.Summary() + " · 模式 " + _mode
+                + " · 自启 " + (Autostart.IsOn() ? "开" : "关"));
+
+            // 钳制工具随 FoxColor 启动
+            if (Config.ClampAuto)
+            {
+                string exe = Clamp.FindTool();
+                if (exe != null && !Clamp.IsRunning())
+                {
+                    string detail;
+                    bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
+                    Log.Write("clamp", "auto " + (ok ? "started " : "failed ") + detail);
+                }
+            }
+        }
+
+        string LoadState()
+        {
+            try
+            {
+                string p = Path.Combine(Paths.DataDir(), "last.txt");
+                if (File.Exists(p))
+                {
+                    string s = File.ReadAllText(p).Trim();
+                    if (s.Length > 0 && Modes.Exists(s)) return s;
+                }
+            }
+            catch { }
+            return "srgb";
+        }
+
+        void SaveState()
+        {
+            try
+            {
+                string dir = Paths.DataDir();
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "last.txt"), _mode);
+            }
+            catch { }
+        }
+
+        string Tip()
+        {
+            string s = "FoxColor · " + Modes.Short(_mode);
+            if (_panel != null && !string.IsNullOrEmpty(_panel.Model))
+                s += " | " + _panel.Manufacturer + " " + _panel.Model;
+            if (_panel != null && _panel.CurWidth > 0)
+                s += " " + _panel.Resolution() + " " + _panel.CurRefresh + "Hz";
+            if (s.Length > 63) s = s.Substring(0, 63);
+            return s;
+        }
+
+        void BuildMenu()
+        {
+            BuildMenu(false);
+        }
+
+        // force=true 供 Opening 事件使用；其余情况菜单开着就跳过，避免点击过程中被清空
+        void BuildMenu(bool force)
+        {
+            if (_menu == null) return;
+            if (!force && _menu.Visible) return;
+            _menu.Items.Clear();
+
+            if (_panel != null)
+            {
+                _menu.Items.Add(InfoItem("面板 " + _panel.Manufacturer + " " + _panel.Model
+                    + " · " + _panel.Resolution() + " " + _panel.CurRefresh + "Hz"));
+                if (!string.IsNullOrEmpty(_panel.Gpu))
+                    _menu.Items.Add(InfoItem("显卡 " + _panel.Gpu));
+            }
+            _menu.Items.Add(InfoItem("ICC " + Icc.CurrentName()));
+            _menu.Items.Add(new ToolStripSeparator());
+
+            for (int i = 0; i < Modes.All.Length; i++)
+            {
+                ModeDef m = Modes.All[i];
+                if (m.Id == "default") continue;
+                var item = new ToolStripMenuItem(m.Label);
+                item.Tag = m.Id;
+                item.Checked = (_mode == m.Id);
+                string id = m.Id;
+                item.Click += delegate
+                {
+                    _mode = id;
+                    ApplyMode(id, "手动");
+                    SaveState();
+                    BuildMenu();
+                };
+                _menu.Items.Add(item);
+            }
+
+            var reset = new ToolStripMenuItem("恢复默认（清 LUT）");
+            reset.Checked = (_mode == "default");
+            reset.Click += delegate
+            {
+                _mode = "default";
+                ApplyMode("default", "手动");
+                SaveState();
+                BuildMenu();
+            };
+            _menu.Items.Add(reset);
+
+            _menu.Items.Add(new ToolStripSeparator());
+            _menu.Items.Add(BuildIccMenu());
+            _menu.Items.Add(BuildClampMenu());
+            _menu.Items.Add(new ToolStripSeparator());
+
+            var auto = new ToolStripMenuItem("开机自启（登录时）");
+            auto.Checked = Autostart.IsOn();
+            auto.Click += delegate
+            {
+                bool target = !Autostart.IsOn();
+                bool ok = Autostart.Set(target);
+                _lastAction = ok ? ("自启 " + (target ? "开" : "关")) : "自启设置失败";
+                Log.Write("autostart", _lastAction);
+                BuildMenu();
+            };
+            _menu.Items.Add(auto);
+
+            var reapply = new ToolStripMenuItem("重刷 LUT");
+            reapply.Click += delegate { ApplyMode(_mode, "手动"); BuildMenu(); };
+            _menu.Items.Add(reapply);
+
+            if (_reapplies > 0 || _lastReapply.Length > 0)
+                _menu.Items.Add(InfoItem("已重刷 " + _reapplies + " 次 · " + _lastReapply));
+
+            _menu.Items.Add(new ToolStripSeparator());
+            var exit = new ToolStripMenuItem("退出");
+            exit.Click += delegate { ExitApp(); };
+            _menu.Items.Add(exit);
+
+            _icon.Text = Tip();
+        }
+
+        ToolStripMenuItem BuildIccMenu()
+        {
+            var root = new ToolStripMenuItem("校色配置（ICC）");
+            root.DropDownItems.Add(InfoItem("当前：" + Icc.CurrentName()));
+
+            var profs = Icc.List();
+            if (profs.Count > 0)
+            {
+                root.DropDownItems.Add(new ToolStripSeparator());
+                int n = 0;
+                for (int i = 0; i < profs.Count && n < 24; i++)
+                {
+                    root.DropDownItems.Add(InfoItem(profs[i]));
+                    n++;
+                }
+            }
+
+            root.DropDownItems.Add(new ToolStripSeparator());
+            var open = new ToolStripMenuItem("打开 Windows 颜色管理");
+            open.Click += delegate
+            {
+                string detail;
+                bool ok = Icc.OpenColorManagement(out detail);
+                Log.Write("icc", detail);
+                _lastAction = detail;
+                if (!ok) BuildMenu();
+            };
+            root.DropDownItems.Add(open);
+            root.DropDownItems.Add(InfoItem("关联/卸载配置请在颜色管理里操作"));
+            return root;
+        }
+        ToolStripMenuItem BuildClampMenu()
+        {
+            var root = new ToolStripMenuItem("sRGB 真钳制（NVIDIA）");
+            string nv = Clamp.NvidiaVersion(Clamp.DriverVersion());
+            string exe = Clamp.FindTool();
+            string toolName = exe == null ? "" : Path.GetFileName(exe);
+            bool running = Clamp.IsRunning();
+
+            root.DropDownItems.Add(InfoItem("驱动 " + (nv.Length > 0 ? nv : "未知")
+                + (Clamp.DriverWarn(nv, toolName) ? " · 该版本有已知问题" : "")));
+            root.DropDownItems.Add(InfoItem(Clamp.StatusLine()));
+
+            if (exe != null)
+            {
+                var run = new ToolStripMenuItem("启动（最小化）");
+                run.Enabled = !running;
+                run.Click += delegate
+                {
+                    string detail;
+                    bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
+                    _lastAction = ok ? "已启动 " + toolName : "启动失败";
+                    Log.Write("clamp", _lastAction + " " + detail);
+                    BuildMenu();
+                };
+                root.DropDownItems.Add(run);
+
+                var gui = new ToolStripMenuItem("打开设置界面");
+                gui.Click += delegate
+                {
+                    try { Process.Start(exe); }
+                    catch (Exception ex) { Log.Write("clamp", "gui: " + ex.Message); }
+                };
+                root.DropDownItems.Add(gui);
+
+                var stop = new ToolStripMenuItem("停止");
+                stop.Enabled = running;
+                stop.Click += delegate
+                {
+                    string detail;
+                    bool ok = Clamp.Stop(out detail);
+                    _lastAction = ok ? "已停止钳制工具" : "停止失败";
+                    Log.Write("clamp", _lastAction + " " + detail);
+                    BuildMenu();
+                };
+                root.DropDownItems.Add(stop);
+
+                var auto = new ToolStripMenuItem("随 FoxColor 启动");
+                auto.Checked = Config.ClampAuto;
+                auto.Click += delegate
+                {
+                    Config.ClampAuto = !Config.ClampAuto;
+                    Log.Write("clamp", "auto=" + Config.ClampAuto);
+                    BuildMenu();
+                };
+                root.DropDownItems.Add(auto);
+            }
+
+            var page = new ToolStripMenuItem(exe == null ? "获取 msovideo_srgb（浏览器）" : "项目主页");
+            page.Click += delegate
+            {
+                try { Process.Start("https://github.com/guzenco/msovideo_srgb/releases"); }
+                catch (Exception ex) { Log.Write("clamp", "open url: " + ex.Message); }
+            };
+            root.DropDownItems.Add(page);
+            root.DropDownItems.Add(new ToolStripSeparator());
+            root.DropDownItems.Add(InfoItem("LUT 只能调 gamma/色温，管不了色域"));
+            root.DropDownItems.Add(InfoItem("真钳制靠 msovideo_srgb 或系统 ACM"));
+            return root;
+        }
+
+        static ToolStripMenuItem InfoItem(string text)
+        {
+            var it = new ToolStripMenuItem(text);
+            it.Enabled = false;
+            return it;
+        }
+
+        void ApplyMode(string id, string reason)
+        {
+            ModeDef m = Modes.Get(id);
+            ushort[] ramp = Modes.BuildRamp(m);
+            bool ok = Gamma.Apply(ramp);
+            _expected = (id == "default" || id == "wide") ? null : ramp;
+            _watchdog = ok;
+            if (!ok && id != "default")
+                Log.Write("lut", "回读不一致，暂停自动重刷 mode=" + id + " reason=" + reason);
+
+            _lastAction = "已应用 " + m.Label;
+            _icon.Text = Tip();
+
+            if (reason != "启动" && reason != "手动")
+            {
+                // 防抖动：60 秒内重刷超过 6 次就停掉看门狗
+                if ((DateTime.Now - _windowStart).TotalSeconds > 60)
+                {
+                    _windowStart = DateTime.Now;
+                    _burst = 0;
+                }
+                _burst++;
+                if (_burst > 6)
+                {
+                    _watchdog = false;
+                    Log.Write("watchdog", "60 秒内重刷 " + _burst + " 次，暂停自动重刷");
+                }
+                _reapplies++;
+                _lastReapply = DateTime.Now.ToString("HH:mm:ss");
+            }
+            Log.Write("lut", "mode=" + id + " reason=" + reason + " ok=" + ok
+                + " maxdiff=" + Gamma.MaxDiff(Gamma.Read(), ramp));
+        }
+
+        void OnTick(object sender, EventArgs e)
+        {
+            string pending = _pending;
+            if (pending != null)
+            {
+                _pending = null;
+                if (pending == "显示设置变化")
+                {
+                    try { _panel = PanelInfo.Load(); } catch { }
+                    BuildMenu();
+                }
+                ApplyMode(_mode, pending);
+                return;
+            }
+            if (!_watchdog || _expected == null) return;
+            ushort[] cur = Gamma.Read();
+            if (cur == null) return;
+            int diff = Gamma.MaxDiff(cur, _expected);
+            if (diff > 600)
+            {
+                Log.Write("watchdog", "LUT 被重置 diff=" + diff + "，重刷");
+                ApplyMode(_mode, "LUT 被重置");
+            }
+        }
+
+        void OnPower(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                Log.Write("power", "resume");
+                _pending = "系统唤醒";
+            }
+            else if (e.Mode == PowerModes.Suspend)
+            {
+                Log.Write("power", "suspend");
+            }
+        }
+
+        void OnSession(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock)
+            {
+                Log.Write("session", "unlock");
+                _pending = "解锁";
+            }
+        }
+
+        void OnDisplay(object sender, EventArgs e)
+        {
+            Log.Write("display", "settings changed");
+            _pending = "显示设置变化";
+        }
+
+        public string SelfTest()
+        {
+            try
+            {
+                BuildMenu(true);
+            }
+            catch (Exception ex)
+            {
+                return "menu FAIL " + ex.GetType().Name + ": " + ex.Message;
+            }
+            int modes = 0, info = 0, sub = 0;
+            foreach (ToolStripItem it in _menu.Items)
+            {
+                if (!it.Enabled) info++;
+                if (it.Tag != null) modes++;
+                if (it is ToolStripMenuItem && ((ToolStripMenuItem)it).DropDownItems.Count > 0) sub++;
+            }
+            return "menu items=" + _menu.Items.Count + " modes=" + modes + " info=" + info
+                + " submenus=" + sub + " tooltip=\"" + _icon.Text + "\" len=" + _icon.Text.Length;
+        }
+
+        public void ShutdownForTest()
+        {
+            try
+            {
+                if (_timer != null) { _timer.Stop(); _timer.Dispose(); }
+                _icon.Visible = false;
+                _icon.Dispose();
+            }
+            catch { }
+        }
+
+        void ExitApp()
+        {
+            if (_exiting) return;
+            _exiting = true;
+            try
+            {
+                if (_timer != null) { _timer.Stop(); _timer.Dispose(); }
+                SystemEvents.PowerModeChanged -= OnPower;
+                SystemEvents.SessionSwitch -= OnSession;
+                SystemEvents.DisplaySettingsChanged -= OnDisplay;
+                Gamma.Apply(Modes.Identity());
+                _icon.Visible = false;
+                _icon.Dispose();
+            }
+            catch { }
+            Log.Write("app", "exit");
+            ExitThread();
+        }
+    }
+
+    // ---------------- 自检 ----------------
+
+    static class Diag
+    {
+        public static void Run()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("FoxColor V" + Program.Version + " diag");
+            sb.AppendLine("time: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("data: " + Paths.DataDir());
+            sb.AppendLine("exe: " + Paths.ExePath());
+            sb.AppendLine();
+
+            PanelInfo p = null;
+            try { p = PanelInfo.Load(); } catch { }
+            if (p != null)
+            {
+                sb.AppendLine("panel: " + p.Manufacturer + " " + p.Model
+                    + "  product=0x" + p.ProductCode.ToString("X4")
+                    + "  serial=" + (string.IsNullOrEmpty(p.Serial) ? "-" : p.Serial)
+                    + "  size=" + p.SizeInch()
+                    + "  gamma=" + p.Gamma.ToString("0.00")
+                    + "  year=" + p.Year + "  edid=" + p.EdidSize + "B");
+                sb.AppendLine("mode: " + p.Resolution() + " @ " + p.CurRefresh + "Hz");
+                sb.AppendLine("gpu: " + p.Gpu);
+            }
+            sb.AppendLine();
+
+            Icc.InitDevice();
+            sb.AppendLine("device: " + Icc.Device);
+            sb.AppendLine("icc: " + Icc.Current());
+            var profs = Icc.List();
+            sb.AppendLine("profiles: " + profs.Count);
+            for (int i = 0; i < profs.Count; i++) sb.AppendLine("  " + profs[i]);
+            sb.AppendLine();
+
+            ushort[] ramp = Gamma.Read();
+            sb.AppendLine("ramp: readable=" + (ramp != null) + " identity=" + (ramp != null && Gamma.IsIdentity(ramp)));
+            string mode = "srgb";
+            try
+            {
+                string mp = Path.Combine(Paths.DataDir(), "last.txt");
+                if (File.Exists(mp)) mode = File.ReadAllText(mp).Trim();
+            }
+            catch { }
+            sb.AppendLine("saved mode: " + mode);
+            if (ramp != null)
+            {
+                ushort[] exp = Modes.BuildRamp(Modes.Get(mode));
+                sb.AppendLine("ramp vs saved mode: maxdiff=" + Gamma.MaxDiff(ramp, exp));
+            }
+            sb.AppendLine();
+
+            string nv = Clamp.NvidiaVersion(Clamp.DriverVersion());
+            string tool = Clamp.FindTool();
+            string toolName = tool == null ? "" : Path.GetFileName(tool);
+            sb.AppendLine("nvidia driver: " + nv + (Clamp.DriverWarn(nv, toolName) ? "  (有已知问题)" : ""));
+            sb.AppendLine("clamp tool: " + (tool == null ? "未安装" : tool));
+            sb.AppendLine("clamp running: " + Clamp.IsRunning());
+            sb.AppendLine("clamp auto: " + (Config.ClampAuto ? "on" : "off") + " preset=" + (Config.ClampPreset == "" ? "(none)" : Config.ClampPreset));
+            sb.AppendLine("autostart: " + (Autostart.IsOn() ? "on" : "off"));
+            sb.AppendLine("runkey: " + ReadRunKey());
+            sb.AppendLine();
+
+            string tail = Log.Tail(12);
+            sb.AppendLine("log tail:");
+            sb.AppendLine(tail);
+
+            string text = sb.ToString();
+            Console.WriteLine(text);
+            try
+            {
+                Directory.CreateDirectory(Paths.DataDir());
+                File.WriteAllText(Path.Combine(Paths.DataDir(), "diag.txt"), text, Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        static string ReadRunKey()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    if (k == null) return "(no key)";
+                    object v = k.GetValue("FoxColor");
+                    return v == null ? "(none)" : v.ToString();
+                }
+            }
+            catch { return "(err)"; }
+        }
+    }
+}
