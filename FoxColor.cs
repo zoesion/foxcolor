@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.27";   // 每次发版 +0.01
+        public const string Version = "2.28";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -3296,6 +3296,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
