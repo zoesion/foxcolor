@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -16,7 +16,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.11";   // 每次发版 +0.01
+        public const string Version = "2.12";   // 每次发版 +0.01
         static Mutex _mutex;
 
         [STAThread]
@@ -42,8 +42,17 @@ namespace FoxColor
 
         static void Run(string[] args)
         {
+            Lang.Load();
             bool diag = Has(args, "--diag");
             bool minimize = Has(args, "-minimize") || Has(args, "/minimize");
+
+            string langArg = ArgValue(args, "--lang");
+            if (langArg != null)
+            {
+                Config.Language = (langArg == "en") ? "en" : "zh";
+                Finish("lang=" + Config.Language);
+                return;
+            }
 
             string clamp = ArgValue(args, "--clamp");
             if (clamp != null)
@@ -244,6 +253,23 @@ namespace FoxColor
         {
             try { return Application.ExecutablePath; }
             catch { return Process.GetCurrentProcess().MainModule.FileName; }
+        }
+    }
+
+    // ---------------- 语言 ----------------
+
+    static class Lang
+    {
+        public static string Current = "zh";
+
+        public static bool En { get { return Current == "en"; } }
+
+        public static string T(string zh, string en) { return En ? en : zh; }
+
+        public static void Load()
+        {
+            try { Current = Config.Language; } catch { Current = "zh"; }
+            if (Current != "en") Current = "zh";
         }
     }
 
@@ -530,31 +556,36 @@ namespace FoxColor
 
     class ModeDef
     {
-        public string Id, Label, Short;
+        public string Id, LabelZh, LabelEn, ShortZh, ShortEn;
         public double Gamma, Contrast, Brightness;
         public int Temp;
 
-        public ModeDef(string id, string label, string shortName, double gamma, int temp,
-                       double brightness, double contrast)
+        public ModeDef(string id, string labelZh, string labelEn, string shortZh, string shortEn,
+                       double gamma, int temp, double brightness, double contrast)
         {
-            Id = id; Label = label; Short = shortName;
+            Id = id;
+            LabelZh = labelZh; LabelEn = labelEn;
+            ShortZh = shortZh; ShortEn = shortEn;
             Gamma = gamma; Temp = temp; Brightness = brightness; Contrast = contrast;
         }
+
+        public string Label { get { return Lang.En ? LabelEn : LabelZh; } }
+        public string Short { get { return Lang.En ? ShortEn : ShortZh; } }
     }
 
     static class Modes
     {
         public static readonly ModeDef[] All = new ModeDef[]
         {
-            new ModeDef("srgb",  "sRGB（标准）",   "sRGB",   1.00, 6500, 1.00, 1.00),
-            new ModeDef("wide",  "广色域（原生）",  "广色域", 1.00, 6500, 1.00, 1.00),
-            new ModeDef("warm",  "暖色 6500K",     "暖色",   1.00, 6000, 0.99, 1.00),
-            new ModeDef("cool",  "冷色 9300K",     "冷色",   1.00, 9300, 1.00, 1.02),
-            new ModeDef("eye",   "护眼（低蓝光）",  "护眼",   1.05, 5500, 0.93, 0.95),
-            new ModeDef("game",  "游戏（高对比）",  "游戏",   0.92, 7000, 1.00, 1.12),
-            new ModeDef("movie", "电影（暖高对比）", "电影",   1.05, 6800, 0.98, 1.10),
-            new ModeDef("office", "办公（明亮柔和）", "办公",   0.97, 6500, 1.02, 0.96),
-            new ModeDef("default", "恢复默认",     "默认",   1.00, 6500, 1.00, 1.00),
+            new ModeDef("srgb",  "sRGB（标准）",   "sRGB (standard)",      "sRGB",   "sRGB",   1.00, 6500, 1.00, 1.00),
+            new ModeDef("wide",  "广色域（原生）",  "Wide gamut (native)",  "广色域", "Wide",   1.00, 6500, 1.00, 1.00),
+            new ModeDef("warm",  "暖色 6500K",     "Warm 6500K",           "暖色",   "Warm",   1.00, 6000, 0.99, 1.00),
+            new ModeDef("cool",  "冷色 9300K",     "Cool 9300K",           "冷色",   "Cool",   1.00, 9300, 1.00, 1.02),
+            new ModeDef("eye",   "护眼（低蓝光）",  "Eye care (low blue)",  "护眼",   "Eye",    1.05, 5500, 0.93, 0.95),
+            new ModeDef("game",  "游戏（高对比）",  "Game (high contrast)", "游戏",   "Game",   0.92, 7000, 1.00, 1.12),
+            new ModeDef("movie", "电影（暖高对比）", "Movie (warm contrast)", "电影",  "Movie",  1.05, 6800, 0.98, 1.10),
+            new ModeDef("office", "办公（明亮柔和）", "Office (bright soft)", "办公",  "Office", 0.97, 6500, 1.02, 0.96),
+            new ModeDef("default", "恢复默认",     "Reset (clear LUT)",    "默认",   "Default", 1.00, 6500, 1.00, 1.00),
         };
 
         public static ModeDef Get(string id)
@@ -890,6 +921,12 @@ namespace FoxColor
             get { string v; return Load().TryGetValue("clamp_preset", out v) ? v : ""; }
             set { Load()["clamp_preset"] = value ?? ""; Save(); }
         }
+
+        public static string Language
+        {
+            get { string v; return Load().TryGetValue("lang", out v) && v == "en" ? "en" : "zh"; }
+            set { Load()["lang"] = value == "en" ? "en" : "zh"; Save(); }
+        }
     }
 
     // ---------------- 驱动/外部钳制工具 ----------------
@@ -1075,8 +1112,9 @@ namespace FoxColor
         public static string StatusLine()
         {
             string exe = FindTool();
-            if (exe == null) return "钳制工具：未安装";
-            return "钳制工具：" + Path.GetFileName(exe) + (IsRunning() ? "（运行中）" : "（未运行）");
+            if (exe == null) return Lang.T("钳制工具：未安装", "Clamp tool: not installed");
+            return Lang.T("钳制工具：", "Clamp tool: ") + Path.GetFileName(exe)
+                + (IsRunning() ? Lang.T("（运行中）", " (running)") : Lang.T("（未运行）", " (stopped)"));
         }
     }
 
@@ -1200,10 +1238,11 @@ namespace FoxColor
 
             if (_panel != null)
             {
-                _menu.Items.Add(InfoItem("FoxColor V" + Program.Version + " · 面板 " + _panel.Manufacturer + " " + _panel.Model
+                _menu.Items.Add(InfoItem("FoxColor V" + Program.Version + " · "
+                    + Lang.T("面板", "Panel") + " " + _panel.Manufacturer + " " + _panel.Model
                     + " · " + _panel.Resolution() + " " + _panel.CurRefresh + "Hz"));
                 if (!string.IsNullOrEmpty(_panel.Gpu))
-                    _menu.Items.Add(InfoItem("显卡 " + _panel.Gpu));
+                    _menu.Items.Add(InfoItem(Lang.T("显卡 ", "GPU ") + _panel.Gpu));
             }
             _menu.Items.Add(InfoItem("ICC " + Icc.CurrentName()));
             _menu.Items.Add(new ToolStripSeparator());
@@ -1226,7 +1265,7 @@ namespace FoxColor
                 _menu.Items.Add(item);
             }
 
-            var reset = new ToolStripMenuItem("恢复默认（清 LUT）");
+            var reset = new ToolStripMenuItem(Lang.T("恢复默认（清 LUT）", "Reset (clear LUT)"));
             reset.Checked = (_mode == "default");
             reset.Click += delegate
             {
@@ -1242,37 +1281,64 @@ namespace FoxColor
             _menu.Items.Add(BuildClampMenu());
             _menu.Items.Add(new ToolStripSeparator());
 
-            var auto = new ToolStripMenuItem("开机自启（登录时）");
+            var auto = new ToolStripMenuItem(Lang.T("开机自启（登录时）", "Start at login"));
             auto.Checked = Autostart.IsOn();
             auto.Click += delegate
             {
                 bool target = !Autostart.IsOn();
                 bool ok = Autostart.Set(target);
-                _lastAction = ok ? ("自启 " + (target ? "开" : "关")) : "自启设置失败";
+                _lastAction = ok ? Lang.T("自启 ", "Autostart ") + (target ? Lang.T("开", "on") : Lang.T("关", "off"))
+                                 : Lang.T("自启设置失败", "Autostart failed");
                 Log.Write("autostart", _lastAction);
                 BuildMenu();
             };
             _menu.Items.Add(auto);
 
-            var reapply = new ToolStripMenuItem("重刷 LUT");
+            _menu.Items.Add(BuildLangMenu());
+
+            var reapply = new ToolStripMenuItem(Lang.T("重刷 LUT", "Reapply LUT"));
             reapply.Click += delegate { ApplyMode(_mode, "手动"); BuildMenu(); };
             _menu.Items.Add(reapply);
 
             if (_reapplies > 0 || _lastReapply.Length > 0)
-                _menu.Items.Add(InfoItem("已重刷 " + _reapplies + " 次 · " + _lastReapply));
+                _menu.Items.Add(InfoItem(Lang.T("已重刷 ", "Reapplied ") + _reapplies
+                    + Lang.T(" 次 · ", " times · ") + _lastReapply));
 
             _menu.Items.Add(new ToolStripSeparator());
-            var exit = new ToolStripMenuItem("退出");
+            var exit = new ToolStripMenuItem(Lang.T("退出", "Exit"));
             exit.Click += delegate { ExitApp(); };
             _menu.Items.Add(exit);
 
             _icon.Text = Tip();
         }
 
+        ToolStripMenuItem BuildLangMenu()
+        {
+            var root = new ToolStripMenuItem(Lang.T("语言 / Language", "Language / 语言"));
+            var zh = new ToolStripMenuItem("中文");
+            zh.Checked = !Lang.En;
+            zh.Click += delegate { SetLanguage("zh"); };
+            var en = new ToolStripMenuItem("English");
+            en.Checked = Lang.En;
+            en.Click += delegate { SetLanguage("en"); };
+            root.DropDownItems.Add(zh);
+            root.DropDownItems.Add(en);
+            return root;
+        }
+
+        void SetLanguage(string code)
+        {
+            Config.Language = code;
+            Lang.Current = code;
+            Log.Write("lang", code);
+            _icon.Text = Tip();
+            BuildMenu();
+        }
+
         ToolStripMenuItem BuildIccMenu()
         {
-            var root = new ToolStripMenuItem("校色配置（ICC）");
-            root.DropDownItems.Add(InfoItem("当前：" + Icc.CurrentName()));
+            var root = new ToolStripMenuItem(Lang.T("校色配置（ICC）", "Color profile (ICC)"));
+            root.DropDownItems.Add(InfoItem(Lang.T("当前：", "Current: ") + Icc.CurrentName()));
 
             var profs = Icc.List();
             if (profs.Count > 0)
@@ -1287,7 +1353,7 @@ namespace FoxColor
             }
 
             root.DropDownItems.Add(new ToolStripSeparator());
-            var open = new ToolStripMenuItem("打开 Windows 颜色管理");
+            var open = new ToolStripMenuItem(Lang.T("打开 Windows 颜色管理", "Open Windows color management"));
             open.Click += delegate
             {
                 string detail;
@@ -1297,36 +1363,37 @@ namespace FoxColor
                 if (!ok) BuildMenu();
             };
             root.DropDownItems.Add(open);
-            root.DropDownItems.Add(InfoItem("关联/卸载配置请在颜色管理里操作"));
+            root.DropDownItems.Add(InfoItem(Lang.T("关联/卸载配置请在颜色管理里操作",
+                "Associate or remove profiles in Windows color management")));
             return root;
         }
         ToolStripMenuItem BuildClampMenu()
         {
-            var root = new ToolStripMenuItem("sRGB 真钳制（NVIDIA）");
+            var root = new ToolStripMenuItem(Lang.T("sRGB 真钳制（NVIDIA）", "sRGB clamp (NVIDIA)"));
             string nv = Clamp.NvidiaVersion(Clamp.DriverVersion());
             string exe = Clamp.FindTool();
             string toolName = exe == null ? "" : Path.GetFileName(exe);
             bool running = Clamp.IsRunning();
 
-            root.DropDownItems.Add(InfoItem("驱动 " + (nv.Length > 0 ? nv : "未知")
-                + (Clamp.DriverWarn(nv, toolName) ? " · 该版本有已知问题" : "")));
+            root.DropDownItems.Add(InfoItem(Lang.T("驱动 ", "Driver ") + (nv.Length > 0 ? nv : Lang.T("未知", "unknown"))
+                + (Clamp.DriverWarn(nv, toolName) ? Lang.T(" · 该版本有已知问题", " · known issue on this version") : "")));
             root.DropDownItems.Add(InfoItem(Clamp.StatusLine()));
 
             if (exe != null)
             {
-                var run = new ToolStripMenuItem("启动（最小化）");
+                var run = new ToolStripMenuItem(Lang.T("启动（最小化）", "Start (minimized)"));
                 run.Enabled = !running;
                 run.Click += delegate
                 {
                     string detail;
                     bool ok = Clamp.Start(exe, Config.ClampPreset, out detail);
-                    _lastAction = ok ? "已启动 " + toolName : "启动失败";
+                    _lastAction = ok ? Lang.T("已启动 ", "Started ") + toolName : Lang.T("启动失败", "Start failed");
                     Log.Write("clamp", _lastAction + " " + detail);
                     BuildMenu();
                 };
                 root.DropDownItems.Add(run);
 
-                var gui = new ToolStripMenuItem("打开设置界面");
+                var gui = new ToolStripMenuItem(Lang.T("打开设置界面", "Open settings UI"));
                 gui.Click += delegate
                 {
                     try { Process.Start(exe); }
@@ -1334,19 +1401,19 @@ namespace FoxColor
                 };
                 root.DropDownItems.Add(gui);
 
-                var stop = new ToolStripMenuItem("停止");
+                var stop = new ToolStripMenuItem(Lang.T("停止", "Stop"));
                 stop.Enabled = running;
                 stop.Click += delegate
                 {
                     string detail;
                     bool ok = Clamp.Stop(out detail);
-                    _lastAction = ok ? "已停止钳制工具" : "停止失败";
+                    _lastAction = ok ? Lang.T("已停止钳制工具", "Clamp tool stopped") : Lang.T("停止失败", "Stop failed");
                     Log.Write("clamp", _lastAction + " " + detail);
                     BuildMenu();
                 };
                 root.DropDownItems.Add(stop);
 
-                var auto = new ToolStripMenuItem("随 FoxColor 启动");
+                var auto = new ToolStripMenuItem(Lang.T("随 FoxColor 启动", "Start with FoxColor"));
                 auto.Checked = Config.ClampAuto;
                 auto.Click += delegate
                 {
@@ -1357,7 +1424,9 @@ namespace FoxColor
                 root.DropDownItems.Add(auto);
             }
 
-            var page = new ToolStripMenuItem(exe == null ? "获取 msovideo_srgb（浏览器）" : "项目主页");
+            var page = new ToolStripMenuItem(exe == null
+                ? Lang.T("获取 msovideo_srgb（浏览器）", "Get msovideo_srgb (browser)")
+                : Lang.T("项目主页", "Project page"));
             page.Click += delegate
             {
                 try { Process.Start("https://github.com/guzenco/msovideo_srgb/releases"); }
@@ -1365,8 +1434,10 @@ namespace FoxColor
             };
             root.DropDownItems.Add(page);
             root.DropDownItems.Add(new ToolStripSeparator());
-            root.DropDownItems.Add(InfoItem("LUT 只能调 gamma/色温，管不了色域"));
-            root.DropDownItems.Add(InfoItem("真钳制靠 msovideo_srgb 或系统 ACM"));
+            root.DropDownItems.Add(InfoItem(Lang.T("LUT 只能调 gamma/色温，管不了色域",
+                "LUT adjusts gamma/white point only, not gamut")));
+            root.DropDownItems.Add(InfoItem(Lang.T("真钳制靠 msovideo_srgb 或系统 ACM",
+                "True clamp needs msovideo_srgb or Windows ACM")));
             return root;
         }
 
@@ -1484,8 +1555,19 @@ namespace FoxColor
                 if (it.Tag != null) modes++;
                 if (it is ToolStripMenuItem && ((ToolStripMenuItem)it).DropDownItems.Count > 0) sub++;
             }
-            return "menu items=" + _menu.Items.Count + " modes=" + modes + " info=" + info
-                + " submenus=" + sub + " tooltip=\"" + _icon.Text + "\" len=" + _icon.Text.Length;
+            var sb = new StringBuilder();
+            sb.AppendLine("lang=" + Lang.Current);
+            sb.AppendLine("menu items=" + _menu.Items.Count + " modes=" + modes + " info=" + info
+                + " submenus=" + sub + " tooltip=\"" + _icon.Text + "\" len=" + _icon.Text.Length);
+            foreach (ToolStripItem it in _menu.Items)
+            {
+                sb.AppendLine("  " + it.Text + (it.Enabled ? "" : "  [info]"));
+                var mi = it as ToolStripMenuItem;
+                if (mi != null)
+                    foreach (ToolStripItem s2 in mi.DropDownItems)
+                        sb.AppendLine("    - " + s2.Text);
+            }
+            return sb.ToString();
         }
 
         public void ShutdownForTest()
@@ -1612,3 +1694,4 @@ namespace FoxColor
         }
     }
 }
+
