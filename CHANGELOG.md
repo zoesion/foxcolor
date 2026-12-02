@@ -2,6 +2,10 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 2.26 — 2026-12-02
+
+- 修复切到游戏玩家/抗蓝光等档时“闪”：分步写 LUT（15 步）会让这块屏反复重同步，看起来在闪；改回一次性写入，和 True Color 一样瞬切
+- 切 AdobeRGB / Display P3 时仍会重启钳制工具换 target，屏幕黑一下是工具重建 profile 的正常现象
 ## 2.25 — 2026-12-02
 
 - 自动色域：自动在 msovideo 的 config.xml 里补齐 sRGB / Display P3 / AdobeRGB 三个 preset
@@ -98,6 +102,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

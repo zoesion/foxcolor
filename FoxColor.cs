@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.25";   // 每次发版 +0.01
+        public const string Version = "2.26";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -2836,10 +2836,9 @@ namespace FoxColor
             ModeDef m = Modes.Get(id);
             ushort[] ramp = Modes.BuildRamp(m, _adj);
             _watchdog = false;
-            if (Application.MessageLoop)
-                StartAnim(ramp, 220, delegate(bool ok) { FinishApply(id, m, ramp, ok, reason); });
-            else
-                FinishApply(id, m, ramp, Gamma.Apply(ramp), reason);
+            // 一次性写入：分步写 LUT 会让这块屏反复重同步，看起来就是“闪”
+            if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; _animDone = null; }
+            FinishApply(id, m, ramp, Gamma.Apply(ramp), reason);
         }
 
         // 用 UI 定时器分步改 LUT：不阻塞消息循环，窗口随每步重绘，不会“闪一下”
@@ -3275,6 +3274,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
