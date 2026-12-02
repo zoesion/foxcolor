@@ -1,23 +1,58 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using System.Reflection;
 
 namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.13";   // 每次发版 +0.01
+        public const string Version = "2.14";   // 每次发版 +0.01
         static Mutex _mutex;
+        static MemoryStream _iconStream;
+        public static string IconSource = "none";
+
+        // 内嵌图标（foxcolor.ico），失败则退回 exe 图标 / 系统图标
+        public static Icon AppIcon(int size)
+        {
+            try
+            {
+                if (_iconStream == null)
+                {
+                    Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("foxcolor.ico");
+                    if (s != null)
+                    {
+                        var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        s.Dispose();
+                        ms.Position = 0;
+                        _iconStream = ms;
+                    }
+                }
+                if (_iconStream != null)
+                {
+                    _iconStream.Position = 0;
+                    IconSource = "embedded";
+                    return new Icon(_iconStream, new Size(size, size));
+                }
+            }
+            catch { }
+            try { IconSource = "exe"; return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch { }
+            IconSource = "system";
+            return SystemIcons.Application;
+        }
 
         [STAThread]
         static void Main(string[] args)
@@ -98,6 +133,14 @@ namespace FoxColor
             {
                 var probe = new TrayApp(false, true);
                 Finish(probe.AboutText());
+                probe.ShutdownForTest();
+                return;
+            }
+
+            if (Has(args, "--panel-test"))
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.TestPanel());
                 probe.ShutdownForTest();
                 return;
             }
@@ -585,15 +628,14 @@ namespace FoxColor
     {
         public static readonly ModeDef[] All = new ModeDef[]
         {
-            new ModeDef("srgb",  "sRGB（标准）",   "sRGB (standard)",      "sRGB",   "sRGB",   1.00, 6500, 1.00, 1.00),
-            new ModeDef("wide",  "广色域（原生）",  "Wide gamut (native)",  "广色域", "Wide",   1.00, 6500, 1.00, 1.00),
-            new ModeDef("warm",  "暖色 6500K",     "Warm 6500K",           "暖色",   "Warm",   1.00, 6000, 0.99, 1.00),
-            new ModeDef("cool",  "冷色 9300K",     "Cool 9300K",           "冷色",   "Cool",   1.00, 9300, 1.00, 1.02),
-            new ModeDef("eye",   "护眼（低蓝光）",  "Eye care (low blue)",  "护眼",   "Eye",    1.05, 5500, 0.93, 0.95),
-            new ModeDef("game",  "游戏（高对比）",  "Game (high contrast)", "游戏",   "Game",   0.92, 7000, 1.00, 1.12),
-            new ModeDef("movie", "电影（暖高对比）", "Movie (warm contrast)", "电影",  "Movie",  1.05, 6800, 0.98, 1.10),
-            new ModeDef("office", "办公（明亮柔和）", "Office (bright soft)", "办公",  "Office", 0.97, 6500, 1.02, 0.96),
-            new ModeDef("default", "恢复默认",     "Reset (clear LUT)",    "默认",   "Default", 1.00, 6500, 1.00, 1.00),
+            new ModeDef("game",    "游戏玩家",   "Gamer",               "游戏",   "Gamer",    0.92, 7000, 1.00, 1.12),
+            new ModeDef("antiblue","抗蓝光",     "Anti-Blue",           "抗蓝光", "AntiBlue", 1.05, 5500, 0.93, 0.95),
+            new ModeDef("srgb",    "sRGB",       "sRGB",                "sRGB",   "sRGB",     1.00, 6500, 1.00, 1.00),
+            new ModeDef("adobe",   "AdobeRGB",   "AdobeRGB",            "Adobe",  "Adobe",    1.00, 6500, 1.00, 1.00),
+            new ModeDef("p3",      "Display P3", "Display P3",          "P3",     "P3",       1.00, 6500, 1.00, 1.00),
+            new ModeDef("office",  "文书处理",   "Office",              "文书",   "Office",   0.97, 6500, 1.02, 0.96),
+            new ModeDef("movie",   "电影",       "Movie",               "电影",   "Movie",    1.05, 6800, 0.98, 1.10),
+            new ModeDef("default", "恢复默认",   "Reset (clear LUT)",   "默认",   "Default",  1.00, 6500, 1.00, 1.00),
         };
 
         public static ModeDef Get(string id)
@@ -1155,9 +1197,10 @@ namespace FoxColor
             _mode = LoadState();
 
             _icon = new NotifyIcon();
-            _icon.Icon = SystemIcons.Application;
+            _icon.Icon = Program.AppIcon(16);
             _icon.Text = "FoxColor";
             _icon.Visible = true;
+            _icon.DoubleClick += delegate { ShowPanel(); };
 
             _menu = new ContextMenuStrip();
             _menu.ShowImageMargin = false;
@@ -1253,6 +1296,10 @@ namespace FoxColor
                     _menu.Items.Add(InfoItem(Lang.T("显卡 ", "GPU ") + _panel.Gpu));
             }
             _menu.Items.Add(InfoItem("ICC " + Icc.CurrentName()));
+            var openPanel = new ToolStripMenuItem(Lang.T("打开面板…", "Open panel…"));
+            openPanel.Font = new Font(openPanel.Font, FontStyle.Bold);
+            openPanel.Click += delegate { ShowPanel(); };
+            _menu.Items.Add(openPanel);
             _menu.Items.Add(new ToolStripSeparator());
 
             for (int i = 0; i < Modes.All.Length; i++)
@@ -1347,7 +1394,253 @@ namespace FoxColor
             BuildMenu();
         }
 
-        // ---------------- 关于 ----------------
+        // ---------------- 面板窗口 ----------------
+
+        Form _panelForm;
+        List<Button> _panelTiles;
+
+        void ShowPanel()
+        {
+            if (_panelForm != null && !_panelForm.IsDisposed) { _panelForm.Activate(); return; }
+
+            var f = new Form();
+            _panelForm = f;
+            f.Text = "FoxColor V" + Program.Version;
+            f.Icon = Program.AppIcon(32);
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.FormBorderStyle = FormBorderStyle.FixedSingle;
+            f.MaximizeBox = false;
+            f.BackColor = Color.White;
+            f.ClientSize = new Size(780, 330);
+            try { f.Font = new Font("Microsoft YaHei UI", 9F); } catch { }
+
+            var title = new Label();
+            title.Text = "FoxColor";
+            title.Font = new Font(f.Font.FontFamily, 16F, FontStyle.Bold);
+            title.SetBounds(20, 10, 240, 30);
+            f.Controls.Add(title);
+
+            var ver = new Label();
+            ver.Text = "V" + Program.Version;
+            ver.ForeColor = Color.Gray;
+            ver.SetBounds(20, 40, 60, 18);
+            f.Controls.Add(ver);
+
+            string sub = (_panel == null) ? "" : (_panel.Manufacturer + " " + _panel.Model + "   "
+                + _panel.Resolution() + " " + _panel.CurRefresh + "Hz");
+            var info = new Label();
+            info.Text = sub + "     ICC: " + Icc.CurrentName();
+            info.ForeColor = Color.FromArgb(90, 96, 106);
+            info.SetBounds(80, 40, 690, 18);
+            f.Controls.Add(info);
+
+            _panelTiles = new List<Button>();
+            int tileW = 96, tileH = 100, gap = 8, x0 = 20;
+            for (int i = 0; i < Modes.All.Length; i++)
+            {
+                ModeDef m = Modes.All[i];
+                if (m.Id == "default") continue;
+                int idx = _panelTiles.Count;
+                var b = new Button();
+                b.FlatStyle = FlatStyle.Flat;
+                b.FlatAppearance.BorderSize = 1;
+                b.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
+                b.BackColor = Color.White;
+                b.Image = Glyph(m.Id, 36);
+                b.Text = m.Label;
+                b.Tag = m.Id;
+                b.TextImageRelation = TextImageRelation.ImageAboveText;
+                b.TextAlign = ContentAlignment.BottomCenter;
+                b.ImageAlign = ContentAlignment.TopCenter;
+                b.Padding = new Padding(0, 8, 0, 6);
+                b.SetBounds(x0 + idx * (tileW + gap), 70, tileW, tileH);
+                string id = m.Id;
+                b.Click += delegate { SelectMode(id); };
+                f.Controls.Add(b);
+                _panelTiles.Add(b);
+            }
+
+            var auto = new CheckBox();
+            auto.Text = Lang.T("开机自启", "Start at login");
+            auto.Checked = Autostart.IsOn();
+            auto.SetBounds(20, 190, 170, 24);
+            auto.CheckedChanged += delegate
+            {
+                bool ok = Autostart.Set(auto.Checked);
+                Log.Write("autostart", "panel=" + auto.Checked + " ok=" + ok);
+            };
+            f.Controls.Add(auto);
+
+            var clampAuto = new CheckBox();
+            clampAuto.Text = Lang.T("随 FoxColor 启动钳制", "Start clamp with FoxColor");
+            clampAuto.Checked = Config.ClampAuto;
+            clampAuto.SetBounds(200, 190, 250, 24);
+            clampAuto.CheckedChanged += delegate { Config.ClampAuto = clampAuto.Checked; };
+            f.Controls.Add(clampAuto);
+
+            var langBtn = new Button();
+            langBtn.Text = Lang.T("语言：中文", "Language: English");
+            langBtn.FlatStyle = FlatStyle.Flat;
+            langBtn.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
+            langBtn.SetBounds(470, 187, 150, 28);
+            langBtn.Click += delegate
+            {
+                SetLanguage(Lang.En ? "zh" : "en");
+                f.Close();
+                ShowPanel();
+            };
+            f.Controls.Add(langBtn);
+
+            int by = 228;
+            var reapply = PanelButton(Lang.T("重刷 LUT", "Reapply LUT"), 20, by, 120);
+            reapply.Click += delegate { ApplyMode(_mode, "手动"); };
+            f.Controls.Add(reapply);
+
+            var cm = PanelButton(Lang.T("颜色管理", "Color management"), 150, by, 130);
+            cm.Click += delegate
+            {
+                string d;
+                Icc.OpenColorManagement(out d);
+                Log.Write("icc", d);
+            };
+            f.Controls.Add(cm);
+
+            var clamp = PanelButton(Lang.T("钳制设置", "Clamp settings"), 290, by, 130);
+            clamp.Click += delegate
+            {
+                string exe = Clamp.FindTool();
+                if (exe == null) { _lastAction = Lang.T("钳制工具未安装", "Clamp tool not installed"); BuildMenu(); return; }
+                try { Process.Start(exe); } catch (Exception ex) { Log.Write("clamp", "gui: " + ex.Message); }
+            };
+            f.Controls.Add(clamp);
+
+            var about = PanelButton(Lang.T("关于", "About"), 430, by, 100);
+            about.Click += delegate { ShowAbout(); };
+            f.Controls.Add(about);
+
+            var close = PanelButton(Lang.T("关闭", "Close"), 640, by, 100);
+            close.Click += delegate { f.Close(); };
+            f.Controls.Add(close);
+
+            var hint = new Label();
+            hint.Text = Lang.T("LUT 管 gamma / 色温；色域切换（AdobeRGB / P3）需在钳制工具里设 target",
+                "LUT handles gamma / white point; gamut (AdobeRGB / P3) needs a clamp-tool target");
+            hint.ForeColor = Color.Gray;
+            hint.SetBounds(20, 282, 740, 20);
+            f.Controls.Add(hint);
+
+            f.FormClosed += delegate { _panelForm = null; _panelTiles = null; };
+            UpdateTiles();
+            f.Show();
+            f.Activate();
+        }
+
+        Button PanelButton(string text, int x, int y, int w)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderColor = Color.FromArgb(220, 224, 230);
+            b.BackColor = Color.White;
+            b.SetBounds(x, y, w, 30);
+            return b;
+        }
+
+        void SelectMode(string id)
+        {
+            _mode = id;
+            ApplyMode(id, "手动");
+            SaveState();
+            BuildMenu();
+        }
+
+        void UpdateTiles()
+        {
+            if (_panelTiles == null) return;
+            foreach (Button b in _panelTiles)
+            {
+                bool on = (string)b.Tag == _mode;
+                b.BackColor = on ? Color.FromArgb(232, 240, 254) : Color.White;
+                b.FlatAppearance.BorderColor = on ? Color.FromArgb(41, 121, 255) : Color.FromArgb(220, 224, 230);
+                b.FlatAppearance.BorderSize = on ? 2 : 1;
+            }
+        }
+
+        static Bitmap Glyph(string id, int size)
+        {
+            var bmp = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                g.ScaleTransform(size / 40f, size / 40f);
+                Color accent = Color.FromArgb(41, 121, 255);
+                Color dark = Color.FromArgb(38, 46, 62);
+                Color red = Color.FromArgb(230, 57, 70);
+                Color green = Color.FromArgb(46, 160, 67);
+                Color blue = Color.FromArgb(41, 121, 255);
+                using (var pen = new Pen(accent, 2.4f))
+                using (var darkPen = new Pen(dark, 2.2f))
+                {
+                    switch (id)
+                    {
+                        case "game":
+                            g.DrawEllipse(pen, 5, 14, 30, 15);
+                            g.DrawLine(darkPen, 11, 21.5f, 17, 21.5f);
+                            g.DrawLine(darkPen, 14, 18.5f, 14, 24.5f);
+                            using (var b = new SolidBrush(dark))
+                            {
+                                g.FillEllipse(b, 24, 18, 4, 4);
+                                g.FillEllipse(b, 29, 21, 4, 4);
+                            }
+                            break;
+                        case "antiblue":
+                            g.DrawEllipse(pen, 4, 13, 32, 15);
+                            using (var b = new SolidBrush(accent)) g.FillEllipse(b, 16, 17, 8, 8);
+                            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, 18.5f, 19, 3, 3);
+                            break;
+                        case "srgb":
+                            using (var b = new SolidBrush(red)) g.FillRectangle(b, 8, 10, 7, 21);
+                            using (var b = new SolidBrush(green)) g.FillRectangle(b, 17, 7, 7, 24);
+                            using (var b = new SolidBrush(blue)) g.FillRectangle(b, 26, 12, 7, 19);
+                            g.DrawLine(darkPen, 6, 33, 34, 33);
+                            break;
+                        case "adobe":
+                            var tri = new PointF[] { new PointF(20, 7), new PointF(34, 32), new PointF(6, 32) };
+                            g.DrawPolygon(pen, tri);
+                            using (var b = new SolidBrush(Color.FromArgb(230, 57, 70))) g.FillEllipse(b, 9, 27, 4, 4);
+                            using (var b = new SolidBrush(Color.FromArgb(46, 160, 67))) g.FillEllipse(b, 18, 27, 4, 4);
+                            using (var b = new SolidBrush(Color.FromArgb(41, 121, 255))) g.FillEllipse(b, 27, 27, 4, 4);
+                            break;
+                        case "p3":
+                            g.DrawRectangle(pen, 6, 9, 28, 18);
+                            g.DrawLine(darkPen, 20, 27, 20, 32);
+                            g.DrawLine(darkPen, 13, 33, 27, 33);
+                            using (var b = new SolidBrush(accent)) g.FillRectangle(b, 9, 12, 10, 6);
+                            break;
+                        case "office":
+                            g.DrawRectangle(pen, 11, 6, 18, 28);
+                            g.DrawLine(darkPen, 15, 13, 25, 13);
+                            g.DrawLine(darkPen, 15, 19, 25, 19);
+                            g.DrawLine(darkPen, 15, 25, 22, 25);
+                            break;
+                        case "movie":
+                            g.DrawRectangle(pen, 5, 12, 30, 18);
+                            using (var b = new SolidBrush(dark))
+                            {
+                                for (int x = 8; x <= 30; x += 6)
+                                {
+                                    g.FillRectangle(b, x, 14, 3, 3);
+                                    g.FillRectangle(b, x, 25, 3, 3);
+                                }
+                            }
+                            break;
+                    }
+                }
+            }
+            return bmp;
+        }
+
 
         Form _about;
 
@@ -1409,7 +1702,7 @@ namespace FoxColor
 
             var f = new Form();
             f.Text = Lang.T("关于 FoxColor", "About FoxColor");
-            f.Icon = SystemIcons.Application;
+            f.Icon = Program.AppIcon(32);
             f.StartPosition = FormStartPosition.CenterScreen;
             f.FormBorderStyle = FormBorderStyle.FixedDialog;
             f.MaximizeBox = false;
@@ -1643,6 +1936,27 @@ namespace FoxColor
             _pending = "显示设置变化";
         }
 
+        public string TestPanel()
+        {
+            try
+            {
+                ShowPanel();
+                int controls = _panelForm == null ? 0 : _panelForm.Controls.Count;
+                int tiles = _panelTiles == null ? 0 : _panelTiles.Count;
+                string size = _panelForm == null ? "?" : (_panelForm.ClientSize.Width + "x" + _panelForm.ClientSize.Height);
+                var f = _panelForm;
+                _panelForm = null;
+                _panelTiles = null;
+                if (f != null) { f.Close(); f.Dispose(); }
+                return "panel ok controls=" + controls + " tiles=" + tiles + " size=" + size
+                    + " icon=" + Program.IconSource;
+            }
+            catch (Exception ex)
+            {
+                return "panel FAIL " + ex.GetType().Name + ": " + ex.Message + "\n" + ex.StackTrace;
+            }
+        }
+
         public string SelfTest()
         {
             try
@@ -1799,5 +2113,8 @@ namespace FoxColor
         }
     }
 }
+
+
+
 
 
