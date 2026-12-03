@@ -106,6 +106,7 @@ FoxColor.exe --autostart on|off
 FoxColor.exe --clamp status|on|off
 FoxColor.exe --capture-ramp <csv>   导出当前 LUT（对比 True Color 用）
 FoxColor.exe --ramp-info <csv>      分析 LUT 的亮度/伽马/增益
+FoxColor.exe --dump-mode-ramp <mode> <csv>  导出某模式的目标 LUT（不写入）
 FoxColor.exe --panel-test / --adj-test / --target-test    自检
 ```
 
@@ -152,4 +153,5 @@ Download `FoxColor.exe` from Releases and run it.
 | One-click modes | ✅ 8 | ✅ 7 | ⚠️ profiles | ❌ | ❌ |
 | Per-mode tuning | ✅ | ⚠️ partial | ✅ | ❌ temp only | ❌ |
 | Real gamut clamp | ✅ via msovideo | ✅ | ❌ | ❌ | ✅ |
+
 

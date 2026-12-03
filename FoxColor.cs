@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.30";   // 每次发版 +0.01
+        public const string Version = "2.31";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -177,6 +177,14 @@ namespace FoxColor
                 return;
             }
 
+            // --dump-mode-ramp <mode> <csv>：只算不写，用于和 True Color 的 LUT 对比
+            int dumpIdx = ArgIndex(args, "--dump-mode-ramp");
+            if (dumpIdx >= 0 && dumpIdx + 2 < args.Length)
+            {
+                Finish(DumpModeRamp(args[dumpIdx + 1], args[dumpIdx + 2]));
+                return;
+            }
+
             string infoRamp = ArgValue(args, "--ramp-info");
             if (infoRamp != null)
             {
@@ -270,6 +278,19 @@ namespace FoxColor
             return "usage: --clamp status|on|off";
         }
 
+        static string DumpModeRamp(string mode, string path)
+        {
+            if (!Modes.Exists(mode)) return "dump FAIL 未知模式 " + mode;
+            ModeDef md = Modes.Get(mode);
+            ushort[] r = Modes.BuildRamp(md, Adj.Defaults(md));
+            var sb = new StringBuilder();
+            sb.AppendLine("index,r,g,b");
+            for (int i = 0; i < 256; i++)
+                sb.AppendLine(i + "," + r[i] + "," + r[256 + i] + "," + r[512 + i]);
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            return "dump ok " + mode + " " + path;
+        }
+
         static string CaptureRamp(string path)
         {
             ushort[] r = Gamma.Read();
@@ -339,6 +360,13 @@ namespace FoxColor
             for (int i = 0; i < args.Length; i++)
                 if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase)) return true;
             return false;
+        }
+
+        static int ArgIndex(string[] args, string key)
+        {
+            for (int i = 0; i < args.Length; i++)
+                if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase)) return i;
+            return -1;
         }
 
         static string ArgValue(string[] args, string key)
@@ -3353,6 +3381,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 

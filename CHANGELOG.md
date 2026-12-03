@@ -2,6 +2,9 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 2.31 — 2026-12-03
+
+- 新增 --dump-mode-ramp <mode> <csv>：导出某个模式的目标 LUT（只计算，不写屏），用于和 True Color 的校准数据对比
 ## 2.30 — 2026-12-03
 
 - 新增 --capture-ramp / --ramp-info：导出并分析当前 LUT，用于和 MSI True Color 的模式实测值对比
@@ -120,6 +123,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 
