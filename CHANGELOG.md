@@ -2,6 +2,12 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 2.33 — 2026-12-03
+
+- 新增第 9 档「原生 Native」：LUT 恒等 + 关闭色域钳制，让面板原生色域/白点直出（对照 True Color 的 Gamer 模式）
+- 依据 GitHub secchipietro04/MSI_display_color_profiles：5 块面板的 Gamer 预设都是「原生白点 + gamma 1.0 + 原生色域」
+- 切到原生时自动停钳制并把 ICC 恢复成 sRGB；切回其他模式自动重新开钳制
+- 原生模式下调色滑块禁用（LUT 恒等）
 ## 2.32 — 2026-12-03
 
 - 新增 设置 → 颜色配置（ICC）：可在 FoxColor 模式与外部 ICC（华硕 GameVisual 的 FPS/Racing、第三方校色文件）之间一键切换
@@ -130,6 +136,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

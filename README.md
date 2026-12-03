@@ -1,12 +1,12 @@
 ﻿# FoxColor
 
-**给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，8 档色彩模式一键切，每档还能单独调亮度 / 对比 / 伽马 / RGB / 色温。想要真色域，再接上 `msovideo_srgb`。
+**给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，9 档色彩模式一键切，每档还能单独调亮度 / 对比 / 伽马 / RGB / 色温。想要真色域，再接上 `msovideo_srgb`。
 
 [下载](../../releases) · [截图](#截图) · [和类似工具的区别](#和类似工具的区别) · [English](#english)
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-2.29-green)
+![Version](https://img.shields.io/badge/version-2.33-green)
 
 ## 为什么做这个
 
@@ -36,7 +36,7 @@ MSI 笔记本的 True Color 经常装不上：换驱动、重装系统、Windows
 
 ## 功能
 
-- **8 档模式**：游戏玩家 / 抗蓝光 / sRGB / AdobeRGB / Display P3 / 文书处理 / 电影 / 自定义
+- **9 档模式**：游戏玩家 / 抗蓝光 / sRGB / AdobeRGB / Display P3 / 文书处理 / 电影 / 自定义 / 原生
 - **每档独立调色**：亮度、对比、伽马、红绿蓝、色温；切档时显示并记住各自的值
 - **一键「恢复最佳设置」**：sRGB + 开钳制 + 清掉所有微调
 - **色域钳制（可选）**：配合 [msovideo_srgb](https://github.com/guzenco/msovideo_srgb/releases) 做真 sRGB / Display P3 / AdobeRGB 钳制；选 AdobeRGB / P3 时自动切 target
@@ -70,6 +70,7 @@ MSI 笔记本的 True Color 经常装不上：换驱动、重装系统、Windows
 | 文书处理 | 102 | 96 | 97 | 6500K | 略提亮、降对比，看文字 |
 | 电影 | 98 | 110 | 105 | 6800K | 暖、对比强 |
 | 自定义 | 100 | 100 | 100 | 6500K | 从恒等开始自己调 |
+| 原生 Native | 100 | 100 | 100 | 面板原生 | **LUT 恒等 + 关钳制**，相当于 True Color 的 Gamer：原生广色域/白点直出 |
 
 滑块的值就是实际参数：亮度/对比 50–150，伽马 70–130，RGB 80–120，色温 4000–10000K。
 
@@ -171,6 +172,7 @@ Download `FoxColor.exe` from Releases and run it.
 | One-click modes | ✅ 8 | ✅ 7 | ⚠️ profiles | ❌ | ❌ |
 | Per-mode tuning | ✅ | ⚠️ partial | ✅ | ❌ temp only | ❌ |
 | Real gamut clamp | ✅ via msovideo | ✅ | ❌ | ❌ | ✅ |
+
 
 
 
