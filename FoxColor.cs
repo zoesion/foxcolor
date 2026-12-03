@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.29";   // 每次发版 +0.01
+        public const string Version = "2.30";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -170,6 +170,20 @@ namespace FoxColor
                 return;
             }
 
+            string capRamp = ArgValue(args, "--capture-ramp");
+            if (capRamp != null)
+            {
+                Finish(CaptureRamp(capRamp));
+                return;
+            }
+
+            string infoRamp = ArgValue(args, "--ramp-info");
+            if (infoRamp != null)
+            {
+                Finish(RampInfo(infoRamp));
+                return;
+            }
+
             if (Has(args, "--adj-test"))
             {
                 var probe = new TrayApp(false, true);
@@ -254,6 +268,58 @@ namespace FoxColor
                 return (ok ? "clamp " + action + " OK " : "clamp FAIL ") + detail;
             }
             return "usage: --clamp status|on|off";
+        }
+
+        static string CaptureRamp(string path)
+        {
+            ushort[] r = Gamma.Read();
+            if (r == null) return "ramp FAIL 读取失败";
+            var sb = new StringBuilder();
+            sb.AppendLine("index,r,g,b");
+            for (int i = 0; i < 256; i++)
+                sb.AppendLine(i + "," + r[i] + "," + r[256 + i] + "," + r[512 + i]);
+            File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            return "ramp ok " + path;
+        }
+
+        static string RampInfo(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return "ramp FAIL 文件不存在 " + path;
+                var lines = File.ReadAllLines(path);
+                var rr = new int[256];
+                var gg = new int[256];
+                var bb = new int[256];
+                int n = 0;
+                for (int li = 0; li < lines.Length; li++)
+                {
+                    string s = lines[li].Trim();
+                    if (s.Length == 0 || s.StartsWith("index")) continue;
+                    string[] p = s.Split(',');
+                    if (p.Length < 4) continue;
+                    int idx, rv, gv, bv;
+                    if (!int.TryParse(p[0], out idx) || !int.TryParse(p[1], out rv) ||
+                        !int.TryParse(p[2], out gv) || !int.TryParse(p[3], out bv)) continue;
+                    if (idx < 0 || idx > 255) continue;
+                    rr[idx] = rv; gg[idx] = gv; bb[idx] = bv;
+                    n++;
+                }
+                if (n < 200) return "ramp FAIL 数据太少 n=" + n;
+                double mx = rr[255] / 65535.0, mg = gg[255] / 65535.0, mb = bb[255] / 65535.0;
+                double cx = 128.0 / 255.0;
+                double gr = rr[128] / 65535.0, gg2 = gg[128] / 65535.0, gb = bb[128] / 65535.0;
+                double gamR = gr > 0.0001 && gr < 0.9999 ? Math.Log(gr) / Math.Log(cx) : 0;
+                double gamG = gg2 > 0.0001 && gg2 < 0.9999 ? Math.Log(gg2) / Math.Log(cx) : 0;
+                double gamB = gb > 0.0001 && gb < 0.9999 ? Math.Log(gb) / Math.Log(cx) : 0;
+                return "ramp " + path
+                    + "\nR max=" + mx.ToString("F3") + " mid=" + gr.ToString("F3") + " gamma=" + gamR.ToString("F2")
+                    + "\nG max=" + mg.ToString("F3") + " mid=" + gg2.ToString("F3") + " gamma=" + gamG.ToString("F2")
+                    + "\nB max=" + mb.ToString("F3") + " mid=" + gb.ToString("F3") + " gamma=" + gamB.ToString("F2")
+                    + "\ngainR/G=" + (mg > 0.0001 ? (mx / mg).ToString("F3") : "?")
+                    + " gainB/G=" + (mg > 0.0001 ? (mb / mg).ToString("F3") : "?");
+            }
+            catch (Exception ex) { return "ramp FAIL " + ex.GetType().Name + ": " + ex.Message; }
         }
 
         static void Finish(string text)
@@ -3287,6 +3353,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 

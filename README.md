@@ -1,4 +1,4 @@
-# FoxColor
+﻿# FoxColor
 
 **给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，8 档色彩模式一键切，每档还能单独调亮度 / 对比 / 伽马 / RGB / 色温。想要真色域，再接上 `msovideo_srgb`。
 
@@ -104,6 +104,8 @@ FoxColor.exe --lang zh|en    切换语言
 FoxColor.exe --set-mode <id> 预设下次启动的模式
 FoxColor.exe --autostart on|off
 FoxColor.exe --clamp status|on|off
+FoxColor.exe --capture-ramp <csv>   导出当前 LUT（对比 True Color 用）
+FoxColor.exe --ramp-info <csv>      分析 LUT 的亮度/伽马/增益
 FoxColor.exe --panel-test / --adj-test / --target-test    自检
 ```
 
@@ -150,3 +152,4 @@ Download `FoxColor.exe` from Releases and run it.
 | One-click modes | ✅ 8 | ✅ 7 | ⚠️ profiles | ❌ | ❌ |
 | Per-mode tuning | ✅ | ⚠️ partial | ✅ | ❌ temp only | ❌ |
 | Real gamut clamp | ✅ via msovideo | ✅ | ❌ | ❌ | ✅ |
+
