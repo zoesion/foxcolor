@@ -2,6 +2,13 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 2.32 — 2026-12-03
+
+- 新增 设置 → 颜色配置（ICC）：可在 FoxColor 模式与外部 ICC（华硕 GameVisual 的 FPS/Racing、第三方校色文件）之间一键切换
+- 外部 ICC 自动扫描 %APPDATA%\FoxColor\icc 和 C:\ProgramData\ASUS\GameVisual；选中后停掉钳制工具、LUT 归恒等、关联该 ICC
+- 新增 --icc list|status|use|off 命令行
+- 修复显示实例查找：类键里有受保护子键时找不到实例，回退到 Enum 的 Driver 值
+- README 增加「True Color 点模式没反应」的面板型号 FAQ
 ## 2.31 — 2026-12-03
 
 - 新增 --dump-mode-ramp <mode> <csv>：导出某个模式的目标 LUT（只计算，不写屏），用于和 True Color 的校准数据对比
@@ -123,6 +130,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

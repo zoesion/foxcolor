@@ -82,6 +82,22 @@ MSI 笔记本的 True Color 经常装不上：换驱动、重装系统、Windows
 
 > 提示：AdobeRGB / P3 只有支持色彩管理的软件才显示正确；游戏和多数程序按 sRGB 输出，用 P3/Adobe 反而偏艳。
 
+## 颜色配置（ICC）/ 华硕 GameVisual
+
+设置 → **颜色配置（ICC）**：
+
+- **FoxColor（模式 + 钳制）**：默认，用 LUT 切模式、用 msovideo 做色域钳制
+- **外部 ICC**：把 .icm/.icc 放进 %APPDATA%\FoxColor\icc\，程序会自动扫描；也会扫描华硕的 C:\ProgramData\ASUS\GameVisual\（GameVisual 的 FPS/Racing/Cinema 等模式就是一堆 ICC）
+
+选中外部 ICC 后，FoxColor 会：
+
+1. 停掉钳制工具（避免它和外部 ICC 抢显示配置）
+2. 把 LUT 归恒等（避免和 ICC 叠加造成双重伽马）
+3. 把该 ICC 设为显示器默认配置
+4. 切回「FoxColor（模式 + 钳制）」时恢复原状
+
+> 用途：把华硕 GameVisual 的 FPS/Racing 配置、或别人给的校色文件直接套到这块屏上，和 FoxColor 自己的模式对比着用。
+
 ## 和类似工具的区别
 
 | | FoxColor | MSI True Color | ColorControl | LightBulb | novideo_srgb |
@@ -128,6 +144,8 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe `
 
 **卸载？** 删掉 exe，托盘菜单关掉「开机自启」即可。没有安装程序，不写系统目录。
 
+**MSI True Color 点模式没反应？** 常见原因是面板型号和 True Color 自带的数据对不上。例如 GE76 12UHS 原厂 QHD 240Hz 是 BOE09F9（NE173QHM-NZ1），如果换成了 BOE0A69（NE173QHM-NZ2，ROG/雷蛇同款），True Color 找不到对应 LUT 就会无响应。重装同版本也没用，除非 MSI 的包里带你这块屏的数据。
+
 **改了 LUT 会不会伤屏？** 只是显示输出校正，不改硬件；重启/注销后系统会恢复。
 
 ## 许可
@@ -153,5 +171,6 @@ Download `FoxColor.exe` from Releases and run it.
 | One-click modes | ✅ 8 | ✅ 7 | ⚠️ profiles | ❌ | ❌ |
 | Per-mode tuning | ✅ | ⚠️ partial | ✅ | ❌ temp only | ❌ |
 | Real gamut clamp | ✅ via msovideo | ✅ | ❌ | ❌ | ✅ |
+
 
 

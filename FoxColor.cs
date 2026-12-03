@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.31";   // 每次发版 +0.01
+        public const string Version = "2.32";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -204,6 +204,18 @@ namespace FoxColor
             {
                 var probe = new TrayApp(false, true);
                 Finish(probe.TestTarget());
+                probe.ShutdownForTest();
+                return;
+            }
+
+            string iccAction = ArgValue(args, "--icc");
+            if (iccAction != null)
+            {
+                string iccPath = null;
+                int iccIdx = ArgIndex(args, "--icc");
+                if (iccIdx >= 0 && iccIdx + 2 < args.Length) iccPath = args[iccIdx + 2];
+                var probe = new TrayApp(false, true);
+                Finish(probe.IccCli(iccAction, iccPath));
                 probe.ShutdownForTest();
                 return;
             }
@@ -1081,6 +1093,31 @@ namespace FoxColor
             return list;
         }
 
+        // 可一键应用的显示 ICC：%APPDATA%\FoxColor\icc + 华硕 GameVisual 目录
+        public static List<KeyValuePair<string, string>> ScanProfiles()
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            var dirs = new List<string>();
+            try { dirs.Add(Path.Combine(Paths.DataDir(), "icc")); } catch { }
+            dirs.Add(@"C:\ProgramData\ASUS\GameVisual");
+            dirs.Add(@"C:\ProgramData\ASUS\ASUSDisplay");
+            for (int i = 0; i < dirs.Count; i++)
+            {
+                try
+                {
+                    if (!Directory.Exists(dirs[i])) continue;
+                    foreach (string f in Directory.GetFiles(dirs[i]))
+                    {
+                        string ext = Path.GetExtension(f).ToLowerInvariant();
+                        if (ext != ".icm" && ext != ".icc") continue;
+                        list.Add(new KeyValuePair<string, string>(Path.GetFileNameWithoutExtension(f), f));
+                    }
+                }
+                catch { }
+            }
+            return list;
+        }
+
         public static string MonitorId = "";
         const string AssocRoot = @"Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\{4d36e96e-e325-11ce-bfc1-08002be10318}";
 
@@ -1377,6 +1414,19 @@ namespace FoxColor
         {
             get { string v; return !Read().TryGetValue("target_auto", out v) || v != "0"; }
             set { var m = Read(); m["target_auto"] = value ? "1" : "0"; Write(m); }
+        }
+
+        // 外部 ICC（例如华硕 GameVisual 的 FPS/Racing 配置）；空 = 用 FoxColor 自己的模式和钳制
+        public static string IccChoice
+        {
+            get { string v; return Read().TryGetValue("icc_choice", out v) ? v : ""; }
+            set
+            {
+                var m = Read();
+                if (string.IsNullOrEmpty(value)) m.Remove("icc_choice");
+                else m["icc_choice"] = value;
+                Write(m);
+            }
         }
     }
 
@@ -1887,7 +1937,11 @@ namespace FoxColor
             Log.Write("app", "V" + Program.Version + " 启动 · 面板 " + _panel.Summary() + " · 模式 " + _mode
                 + " · 自启 " + (Autostart.IsOn() ? "开" : "关"));
 
-            if (!testMode) { PrepareTarget(); EnsureClamp(); }   // 按模式准备色域 preset + 钳制工具
+            if (!testMode)
+            {
+                if (ExternalIccActive) ApplyExternalIcc(Config.IccChoice);
+                else { PrepareTarget(); EnsureClamp(); }   // 按模式准备色域 preset + 钳制工具
+            }
             _starting = false;
         }
 
@@ -1896,6 +1950,7 @@ namespace FoxColor
         {
             lock (_clampLock)
             {
+                if (ExternalIccActive) return;
                 if (!Config.ClampAuto) return;
                 if (Clamp.IsRunning()) return;
                 if ((DateTime.Now - _lastClampStart).TotalSeconds < 60) return;
@@ -2204,6 +2259,43 @@ namespace FoxColor
             var msFactory = new ToolStripMenuItem(Lang.T("恢复出厂设置", "Factory reset"));
             msFactory.Click += delegate { ResetFactory(); };
             mSet.DropDownItems.Add(msFactory);
+            mSet.DropDownItems.Add(new ToolStripSeparator());
+
+            var mIcc = new ToolStripMenuItem(Lang.T("颜色配置（ICC）", "Color profile (ICC)"));
+            var iccAuto = new ToolStripMenuItem(Lang.T("FoxColor（模式 + 钳制）", "FoxColor (modes + clamp)"));
+            iccAuto.Checked = !ExternalIccActive;
+            iccAuto.Click += delegate { ClearExternalIcc(); f.Close(); ShowPanel(); };
+            mIcc.DropDownItems.Add(iccAuto);
+            mIcc.DropDownItems.Add(new ToolStripSeparator());
+            var found = Icc.ScanProfiles();
+            for (int i = 0; i < found.Count; i++)
+            {
+                string nm = found[i].Key;
+                string fp = found[i].Value;
+                var mi = new ToolStripMenuItem(nm);
+                mi.Checked = string.Equals(Config.IccChoice, fp, StringComparison.OrdinalIgnoreCase);
+                mi.Click += delegate { ApplyExternalIcc(fp); f.Close(); ShowPanel(); };
+                mIcc.DropDownItems.Add(mi);
+            }
+            if (found.Count == 0)
+            {
+                var none = new ToolStripMenuItem(Lang.T("（把 .icm 放进 icc 文件夹）", "(put .icm into the icc folder)"));
+                none.Enabled = false;
+                mIcc.DropDownItems.Add(none);
+            }
+            var openIcc = new ToolStripMenuItem(Lang.T("打开 ICC 文件夹", "Open ICC folder"));
+            openIcc.Click += delegate
+            {
+                try
+                {
+                    string d = Path.Combine(Paths.DataDir(), "icc");
+                    Directory.CreateDirectory(d);
+                    Process.Start("explorer.exe", d);
+                }
+                catch { }
+            };
+            mIcc.DropDownItems.Add(openIcc);
+            mSet.DropDownItems.Add(mIcc);
             menu.Items.Add(mSet);
 
             var mHelp = new ToolStripMenuItem(Lang.T("帮助", "Help"));
@@ -2415,6 +2507,7 @@ namespace FoxColor
 
         void RestoreBest()
         {
+            Config.IccChoice = "";
             for (int i = 0; i < Modes.All.Length; i++)
                 Config.ClearPar(Modes.All[i].Id);
             _mode = "srgb";
@@ -2436,6 +2529,78 @@ namespace FoxColor
             return Adj.Parse(s);
         }
 
+        bool ExternalIccActive
+        {
+            get
+            {
+                string p = Config.IccChoice;
+                return !string.IsNullOrEmpty(p) && File.Exists(p);
+            }
+        }
+
+        // 应用外部 ICC（华硕 GameVisual 等）：停钳制工具、停看门狗、LUT 归恒等
+        void ApplyExternalIcc(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+            Config.IccChoice = path;
+            _watchdog = false;
+            _expected = null;
+            if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                lock (_clampLock)
+                {
+                    string d;
+                    Clamp.Stop(out d);
+                    _presetIdx = -1;
+                }
+                string det;
+                bool ok = Icc.SetDefaultProfile(path, out det);
+                Gamma.Apply(Modes.BuildRamp(Modes.Get("srgb"), Adj.Defaults(Modes.Get("srgb"))));
+                Log.Write("icc", "external " + path + " ok=" + ok + " " + det);
+            });
+        }
+
+        void ClearExternalIcc()
+        {
+            Config.IccChoice = "";
+            ApplyMode(_mode, "手动");
+            if (Config.ClampAuto) ToggleClamp(true);
+        }
+
+        public string IccCli(string action, string arg)
+        {
+            action = (action ?? "").Trim().ToLowerInvariant();
+            if (action == "list")
+            {
+                var sb = new StringBuilder();
+                var list = Icc.ScanProfiles();
+                for (int i = 0; i < list.Count; i++) sb.Append(list[i].Key + "=" + list[i].Value + "; ");
+                sb.Append("current=" + Icc.CurrentName() + " choice=" + (Config.IccChoice.Length == 0 ? "(foxcolor)" : Config.IccChoice));
+                return "icc " + sb.ToString();
+            }
+            if (action == "use" && !string.IsNullOrEmpty(arg))
+            {
+                if (!File.Exists(arg)) return "icc FAIL 文件不存在 " + arg;
+                lock (_clampLock) { string d; Clamp.Stop(out d); _presetIdx = -1; }
+                string det;
+                bool ok = Icc.SetDefaultProfile(arg, out det);
+                Gamma.Apply(Modes.BuildRamp(Modes.Get("srgb"), Adj.Defaults(Modes.Get("srgb"))));
+                if (ok) Config.IccChoice = arg;
+                _watchdog = false;
+                _expected = null;
+                return "icc use ok=" + ok + " " + det + " now=" + Icc.CurrentName();
+            }
+            if (action == "off")
+            {
+                Config.IccChoice = "";
+                string det;
+                bool ok = Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out det);
+                return "icc off ok=" + ok + " " + det + " now=" + Icc.CurrentName();
+            }
+            return "usage: --icc list | --icc use <file.icm> | --icc off";
+        }
+
         int DesiredTarget()
         {
             return _mode == "adobe" ? 2 : (_mode == "p3" ? 1 : 0);
@@ -2451,7 +2616,7 @@ namespace FoxColor
         // 切模式后，target 不同就重启钳制工具切 preset（后台，不卡界面）
         void ApplyTargetAsync(string mode)
         {
-            if (_starting || !Config.TargetAuto || !Icc.IsClamped()) return;
+            if (_starting || ExternalIccActive || !Config.TargetAuto || !Icc.IsClamped()) return;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 lock (_clampLock)
@@ -3052,6 +3217,7 @@ namespace FoxColor
                 ApplyMode(_mode, pending);
                 return;
             }
+            if (ExternalIccActive) return;
             if (!_watchdog || _expected == null) return;
             ushort[] cur = Gamma.Read();
             if (cur == null) return;
@@ -3381,6 +3547,11 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
 
 
 
