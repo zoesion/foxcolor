@@ -151,6 +151,10 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe `
 | 真色域钳制 | ✅ **内置** | ✅ | ❌ | ❌ | ✅ |
 | 中文界面 | ✅ | ✅ | ❌ | ⚠️ 多语言 | ❌ |
 
+## 路线图
+
+- **多显示器支持**（计划中）：每块屏独立的模式、调色和钳制 target。设计、阶段和测试计划见 [docs/multimon-plan.md](docs/multimon-plan.md)。
+
 ## 许可
 
 MIT（见 LICENSE）。不再包含或依赖 msovideo_srgb 的代码；外部引擎仅作为可选兼容项调用。
@@ -167,4 +171,5 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+
 
