@@ -145,6 +145,8 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe `
 
 **卸载？** 删掉 exe，托盘菜单关掉「开机自启」即可。没有安装程序，不写系统目录。
 
+**隐藏钳制工具的托盘图标没立刻生效？** Windows 11 的托盘图标可见性由 explorer 管理：设置写入后，重启资源管理器或下次登录会完全生效；钳制工具下次重启时也会按新设置重新添加图标。
+
 **MSI True Color 点模式没反应？** 常见原因是面板型号和 True Color 自带的数据对不上。例如 GE76 12UHS 原厂 QHD 240Hz 是 BOE09F9（NE173QHM-NZ1），如果换成了 BOE0A69（NE173QHM-NZ2，ROG/雷蛇同款），True Color 找不到对应 LUT 就会无响应。重装同版本也没用，除非 MSI 的包里带你这块屏的数据。
 
 **改了 LUT 会不会伤屏？** 只是显示输出校正，不改硬件；重启/注销后系统会恢复。
@@ -172,6 +174,7 @@ Download `FoxColor.exe` from Releases and run it.
 | One-click modes | ✅ 8 | ✅ 7 | ⚠️ profiles | ❌ | ❌ |
 | Per-mode tuning | ✅ | ⚠️ partial | ✅ | ❌ temp only | ❌ |
 | Real gamut clamp | ✅ via msovideo | ✅ | ❌ | ❌ | ✅ |
+
 
 
 
