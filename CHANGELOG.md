@@ -2,6 +2,14 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 3.0 — 2026-12-05
+
+- 内置 FoxClamp 钳制引擎：从 EDID 读面板原色，计算「目标色域 → 原生」矩阵，自己生成 ICC v4（rXYZ/gXYZ/bXYZ、TRC、chad、wtpt、lumi、MHC2），安装并关联，不再依赖 msovideo_srgb
+- 设置 → 钳制引擎：FoxClamp（默认）/ msovideo（兼容）/ 关闭
+- 切 sRGB / P3 / Adobe 只换 ICC 关联，约 0.3–0.5 秒，不重启、不黑屏、无外部进程和托盘图标
+- 修复多显示器实例匹配：按 EDID 精确定位关联实例，避免写到别的 UID 上
+- 新增 --engine、--clamp-gen、--clamp-bench；--icc list/status/use/off 保留
+- 内置 profile 与 msovideo 对比：原色/白点/TRC 误差 ≤0.0002，MHC2 矩阵约 1%
 ## 2.35 — 2026-12-04
 
 - 新增 设置 → 隐藏钳制工具托盘图标（默认开）：写 Windows 11 NotifyIconSettings 的 IsPromoted=0，把 msovideo 的图标移到隐藏区
@@ -145,6 +153,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

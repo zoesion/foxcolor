@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "2.32";   // 每次发版 +0.01
+        public const string Version = "3.0";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -233,6 +233,50 @@ namespace FoxColor
                 var probe = new TrayApp(false, true);
                 Finish(probe.SelfTest());
                 probe.ShutdownForTest();
+                return;
+            }
+
+            if (Has(args, "--clamp-bench"))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var sb = new StringBuilder();
+                string d;
+                FoxClamp.Preinstall();
+                sw.Restart(); FoxClamp.Apply(0, out d); long a0 = sw.ElapsedMilliseconds;
+                sw.Restart(); FoxClamp.Apply(0, out d); long b0 = sw.ElapsedMilliseconds;
+                sb.Append("sRGB=" + a0 + "/" + b0 + "ms ");
+                sw.Restart(); FoxClamp.Apply(1, out d); long a1 = sw.ElapsedMilliseconds;
+                sw.Restart(); FoxClamp.Apply(1, out d); long b1 = sw.ElapsedMilliseconds;
+                sb.Append("P3=" + a1 + "/" + b1 + "ms ");
+                sw.Restart(); FoxClamp.Apply(2, out d); long a2 = sw.ElapsedMilliseconds;
+                sw.Restart(); FoxClamp.Apply(2, out d); long b2 = sw.ElapsedMilliseconds;
+                sb.Append("Adobe=" + a2 + "/" + b2 + "ms");
+                Finish("bench " + sb.ToString());
+                return;
+            }
+
+            string genArg = ArgValue(args, "--clamp-gen");
+            if (genArg != null)
+            {
+                int idx = ArgIndex(args, "--clamp-gen");
+                int t = 0;
+                if (idx + 1 < args.Length) int.TryParse(args[idx + 1], out t);
+                string outPath = idx + 2 < args.Length ? args[idx + 2] : Path.Combine(Paths.DataDir(), "foxclamp-gen.icm");
+                Finish(FoxClamp.GenerateToFile(t, outPath));
+                return;
+            }
+
+            string engineArg = ArgValue(args, "--engine");
+            if (engineArg != null)
+            {
+                string e = engineArg.Trim().ToLowerInvariant();
+                if (e != "msovideo" && e != "foxclamp" && e != "off")
+                {
+                    Finish("engine FAIL 可选 msovideo|foxclamp|off");
+                    return;
+                }
+                Config.Engine = e;
+                Finish("engine=" + e);
                 return;
             }
 
@@ -539,6 +583,8 @@ namespace FoxColor
         public int Week, Year;
         public int WidthCm, HeightCm;
         public double Gamma = 2.2;
+        public double EdidRx, EdidRy, EdidGx, EdidGy, EdidBx, EdidBy, EdidWx, EdidWy;
+        public byte[] EdidBytes;
         public int EdidSize;
         public int CurWidth, CurHeight, CurRefresh;
         public string Gpu = "";
@@ -630,9 +676,15 @@ namespace FoxColor
             catch { }
         }
 
+        static double Chroma(byte[] e, int hi, int lo, int shift)
+        {
+            return ((e[hi] << 2) | ((e[lo] >> shift) & 3)) / 1024.0;
+        }
+
         void ParseEdid(byte[] e)
         {
             EdidSize = e.Length;
+            EdidBytes = e;
             // 厂商 ID: 大端 15 位，5 位一组
             int mfr = (e[8] << 8) | e[9];
             char c1 = (char)('A' + ((mfr >> 10) & 0x1F) - 1);
@@ -645,6 +697,13 @@ namespace FoxColor
             WidthCm = e[21];
             HeightCm = e[22];
             if (e[23] > 0 && e[23] != 0xFF) Gamma = (e[23] + 100) / 100.0;
+            if (e.Length >= 0x23)
+            {
+                EdidRx = Chroma(e, 0x1B, 0x19, 6); EdidRy = Chroma(e, 0x1C, 0x19, 5);
+                EdidGx = Chroma(e, 0x1D, 0x19, 4); EdidGy = Chroma(e, 0x1E, 0x19, 3);
+                EdidBx = Chroma(e, 0x1F, 0x1A, 6); EdidBy = Chroma(e, 0x20, 0x1A, 5);
+                EdidWx = Chroma(e, 0x21, 0x1A, 4); EdidWy = Chroma(e, 0x22, 0x1A, 3);
+            }
 
             // 4 个 18 字节描述符
             for (int off = 54; off <= 108; off += 18)
@@ -838,6 +897,7 @@ namespace FoxColor
             new ModeDef("office",  "文书处理",   "Office",              "文书",   "Office",   0.97, 6500, 1.02, 0.96),
             new ModeDef("movie",   "电影",       "Movie",               "电影",   "Movie",    1.05, 6800, 0.98, 1.10),
             new ModeDef("custom",  "自定义",     "Custom",              "自定义", "Custom",   1.00, 6500, 1.00, 1.00),
+            new ModeDef("native",  "原生",       "Native",              "原生",   "Native",   1.00, 6500, 1.00, 1.00),
             new ModeDef("default", "恢复默认",   "Reset (clear LUT)",   "默认",   "Default",  1.00, 6500, 1.00, 1.00),
         };
 
@@ -898,6 +958,17 @@ namespace FoxColor
         // 每个模式的绝对参数（滑块显示的就是当前模式的实际值）
         public static ushort[] BuildRamp(ModeDef m, Adj a)
         {
+            // 原生模式：LUT 恒等，让面板原生色域/白点直出
+            if (m.Id == "native")
+            {
+                var idr = new ushort[768];
+                for (int i = 0; i < 256; i++)
+                {
+                    ushort v = (ushort)(i * 65535 / 255);
+                    idr[i] = v; idr[256 + i] = v; idr[512 + i] = v;
+                }
+                return idr;
+            }
             Adj p = a ?? Adj.Defaults(m);
             double gamma = Math.Max(0.5, p.G / 100.0);
             double contrast = Math.Max(0.5, p.C / 100.0);
@@ -1119,21 +1190,130 @@ namespace FoxColor
         }
 
         public static string MonitorId = "";
+        static byte[] _monitorEdid;
         const string AssocRoot = @"Software\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display\{4d36e96e-e325-11ce-bfc1-08002be10318}";
+
+        // 当前活动显示器在 Enum 里的实例名（如 5&33c114f2&b&UID4355）
+        static string ActiveEnumInstance()
+        {
+            try
+            {
+                for (uint i = 0; i < 8; i++)
+                {
+                    var dd = new Native.DISPLAY_DEVICE();
+                    dd.cb = Marshal.SizeOf(typeof(Native.DISPLAY_DEVICE));
+                    if (!Native.EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+                    if ((dd.StateFlags & 1) == 0) continue;
+                    var mon = new Native.DISPLAY_DEVICE();
+                    mon.cb = Marshal.SizeOf(typeof(Native.DISPLAY_DEVICE));
+                    if (!Native.EnumDisplayDevicesW(dd.DeviceName, 0, ref mon, 0)) continue;
+                    string id = mon.DeviceID;
+                    if (string.IsNullOrEmpty(id)) continue;
+                    string[] parts = id.Split('#');
+                    if (parts.Length >= 3) return parts[2];
+                }
+            }
+            catch { }
+            return null;
+        }
 
         // 找到当前显示器的设备实例号（0000/0001/...），用于写 per-user 关联
         public static string FindDisplayInstance()
         {
-            if (string.IsNullOrEmpty(MonitorId))
+            if (string.IsNullOrEmpty(MonitorId) || _monitorEdid == null)
             {
                 try
                 {
                     var p = PanelInfo.Load();
-                    MonitorId = p.Manufacturer + p.ProductCode.ToString("X4");
+                    if (string.IsNullOrEmpty(MonitorId)) MonitorId = p.Manufacturer + p.ProductCode.ToString("X4");
+                    _monitorEdid = p.EdidBytes;
                 }
                 catch { }
             }
             if (string.IsNullOrEmpty(MonitorId)) return null;
+
+            // 0) 按 EDID 精确匹配 Enum 实例（多显示器时 UID0/UID4355 不会串号）
+            if (_monitorEdid != null)
+            {
+                try
+                {
+                    using (var dev = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + MonitorId))
+                    {
+                        if (dev != null)
+                        {
+                            foreach (string inst in dev.GetSubKeyNames())
+                            {
+                                try
+                                {
+                                    byte[] e = null;
+                                    using (var ik = dev.OpenSubKey(inst + @"\Device Parameters"))
+                                        e = ik == null ? null : ik.GetValue("EDID") as byte[];
+                                    if (e == null || e.Length != _monitorEdid.Length) continue;
+                                    bool same = true;
+                                    for (int i = 0; i < e.Length; i++)
+                                        if (e[i] != _monitorEdid[i]) { same = false; break; }
+                                    if (!same) continue;
+                                    using (var k = dev.OpenSubKey(inst))
+                                    {
+                                        string drv = k == null ? null : k.GetValue("Driver") as string;
+                                        if (string.IsNullOrEmpty(drv)) continue;
+                                        int bs = drv.LastIndexOf('\\');
+                                        if (bs >= 0 && bs + 1 < drv.Length) return drv.Substring(bs + 1);
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            // 0) 最可靠：Enum\DISPLAY\<id>\<inst> 的 Driver 值指向类实例（如 \0004）
+            try
+            {
+                // 先按当前活动显示器的实例名精确定位，避免多显示器实例（UID0/UID4355）串号
+                string activeInst = ActiveEnumInstance();
+                if (!string.IsNullOrEmpty(activeInst))
+                {
+                    try
+                    {
+                        using (var k = Registry.LocalMachine.OpenSubKey(
+                            @"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + MonitorId + "\\" + activeInst))
+                        {
+                            string drv = k == null ? null : k.GetValue("Driver") as string;
+                            if (!string.IsNullOrEmpty(drv))
+                            {
+                                int bs0 = drv.LastIndexOf('\\');
+                                if (bs0 >= 0 && bs0 + 1 < drv.Length) return drv.Substring(bs0 + 1);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                using (var dev = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + MonitorId))
+                {
+                    if (dev != null)
+                    {
+                        foreach (string inst in dev.GetSubKeyNames())
+                        {
+                            try
+                            {
+                                using (var k = dev.OpenSubKey(inst))
+                                {
+                                    string drv = k == null ? null : k.GetValue("Driver") as string;
+                                    if (string.IsNullOrEmpty(drv)) continue;
+                                    int bs = drv.LastIndexOf('\\');
+                                    if (bs >= 0 && bs + 1 < drv.Length) return drv.Substring(bs + 1);
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
             // 1) 优先按显示器型号匹配类实例
             try
             {
@@ -1144,13 +1324,18 @@ namespace FoxColor
                     {
                         foreach (string sub in cls.GetSubKeyNames())
                         {
-                            using (var k = cls.OpenSubKey(sub))
+                            if (sub.Length != 4) continue;   // 跳过 Properties 等受保护子键
+                            try
                             {
-                                if (k == null) continue;
-                                string match = k.GetValue("MatchingDeviceId") as string;
-                                if (match != null && match.IndexOf(MonitorId, StringComparison.OrdinalIgnoreCase) >= 0)
-                                    return sub;
+                                using (var k = cls.OpenSubKey(sub))
+                                {
+                                    if (k == null) continue;
+                                    string match = k.GetValue("MatchingDeviceId") as string;
+                                    if (match != null && match.IndexOf(MonitorId, StringComparison.OrdinalIgnoreCase) >= 0)
+                                        return sub;
+                                }
                             }
+                            catch { }
                         }
                     }
                 }
@@ -1173,14 +1358,52 @@ namespace FoxColor
                             var arr = k.GetValue("ICMProfile") as string[];
                             if (arr == null) continue;
                             for (int i = 0; i < arr.Length; i++)
-                                if (string.Equals(arr[i], cur, StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (string.IsNullOrEmpty(arr[i])) continue;
+                                if (string.Equals(Path.GetFileName(arr[i]), cur, StringComparison.OrdinalIgnoreCase))
                                     return sub;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            // 3) 从显示器的 Enum 键读 Driver="{4d36e96e-...}\0004"
+            try
+            {
+                string baseKey = @"SYSTEM\CurrentControlSet\Enum\DISPLAY\" + MonitorId;
+                using (var dev = Registry.LocalMachine.OpenSubKey(baseKey))
+                {
+                    if (dev != null)
+                    {
+                        foreach (string inst in dev.GetSubKeyNames())
+                        {
+                            try
+                            {
+                                using (var k = dev.OpenSubKey(inst))
+                                {
+                                    string drv = k == null ? null : k.GetValue("Driver") as string;
+                                    if (string.IsNullOrEmpty(drv)) continue;
+                                    int bs = drv.LastIndexOf('\\');
+                                    if (bs >= 0 && bs + 1 < drv.Length) return drv.Substring(bs + 1);
+                                }
+                            }
+                            catch { }
                         }
                     }
                 }
             }
             catch { }
             return null;
+        }
+
+        public static string DebugInfo()
+        {
+            string act = ActiveEnumInstance();
+            string chosen = FindDisplayInstance();
+            return "mon=" + MonitorId + " edidLen=" + (_monitorEdid == null ? 0 : _monitorEdid.Length)
+                + " active=" + (act == null ? "null" : act) + " chosen=" + (chosen == null ? "null" : chosen);
         }
 
         // 直接改 HKCU 的 per-user 关联 + 广播，实测可立即切换显示默认配置
@@ -1199,7 +1422,7 @@ namespace FoxColor
                 }
                 IntPtr result;
                 Native.SendMessageTimeout(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE,
-                    IntPtr.Zero, "ICM", 2, 1000, out result);
+                    IntPtr.Zero, "ICM", 2, 80, out result);
 
                 // 先确认注册表写进去了（GDI 的 ICC 缓存可能在本进程里滞后）
                 string written = null;
@@ -1213,22 +1436,43 @@ namespace FoxColor
                     detail = "写入校验失败（" + written + "）";
                     return false;
                 }
-                for (int i = 0; i < 12; i++)
+                // 只做一次很短的确认，不阻塞 UI；颜色变换由 Windows 异步生效
+                if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
                 {
-                    System.Threading.Thread.Sleep(250);
-                    if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        detail = "已切换 " + profileName;
-                        return true;
-                    }
+                    detail = "已切换 " + profileName;
+                    return true;
                 }
-                detail = "已写入 " + profileName + "（新进程/下次读到时生效）";
+                System.Threading.Thread.Sleep(60);
+                if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    detail = "已切换 " + profileName;
+                    return true;
+                }
+                detail = "已写入 " + profileName + "（异步生效）";
                 return true;
             }
             catch (Exception ex)
             {
                 detail = ex.GetType().Name + ": " + ex.Message;
                 return false;
+            }
+        }
+
+        // 把外部 ICC 复制进系统 color 目录并按文件名关联（Windows 只认那里的文件名）
+        public static bool InstallAndAssociate(string path, out string detail)
+        {
+            string name = Path.GetFileName(path);
+            try
+            {
+                string dest = Path.Combine(ProfileDir, name);
+                byte[] bytes = File.ReadAllBytes(path);
+                File.WriteAllBytes(dest, bytes);
+                return SetDefaultProfile(name, out detail);
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                return SetDefaultProfile(path, out detail);
             }
         }
 
@@ -1414,6 +1658,20 @@ namespace FoxColor
         {
             get { string v; return !Read().TryGetValue("target_auto", out v) || v != "0"; }
             set { var m = Read(); m["target_auto"] = value ? "1" : "0"; Write(m); }
+        }
+
+        // 钳制引擎：msovideo（外部）/ foxclamp（内置测试）/ off
+        public static string Engine
+        {
+            get { string v; return Read().TryGetValue("clamp_engine", out v) ? v : "foxclamp"; }
+            set { var m = Read(); m["clamp_engine"] = value; Write(m); }
+        }
+
+        // 隐藏钳制工具的托盘图标（Windows 11 NotifyIconSettings）
+        public static bool TrayHidden
+        {
+            get { string v; return !Read().TryGetValue("tray_hidden", out v) || v != "0"; }
+            set { var m = Read(); m["tray_hidden"] = value ? "1" : "0"; Write(m); }
         }
 
         // 外部 ICC（例如华硕 GameVisual 的 FPS/Racing 配置）；空 = 用 FoxColor 自己的模式和钳制
@@ -1652,6 +1910,42 @@ namespace FoxColor
             }
         }
 
+        // 把钳制工具的托盘图标设为显示/隐藏（Windows 11 NotifyIconSettings）
+        public static bool SetTrayIconHidden(bool hidden, out string detail)
+        {
+            detail = "";
+            try
+            {
+                string exe = FindTool();
+                if (exe == null) { detail = "未安装钳制工具"; return false; }
+                string dir = Path.GetDirectoryName(exe);
+                using (var root = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings", true))
+                {
+                    if (root == null) { detail = "没有 NotifyIconSettings"; return false; }
+                    foreach (string sub in root.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using (var k = root.OpenSubKey(sub, true))
+                            {
+                                if (k == null) continue;
+                                string p = k.GetValue("ExecutablePath") as string;
+                                if (p == null) continue;
+                                if (!p.Equals(exe, StringComparison.OrdinalIgnoreCase)) continue;
+                                k.SetValue("IsPromoted", hidden ? 0 : 1, RegistryValueKind.DWord);
+                                detail = "IsPromoted=" + (hidden ? 0 : 1);
+                                return true;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                detail = "托盘项还没生成（先启动一次钳制工具）";
+                return false;
+            }
+            catch (Exception ex) { detail = ex.GetType().Name + ": " + ex.Message; return false; }
+        }
+
         public static bool Start(string exe, string preset, out string detail)        {
             try
             {
@@ -1759,6 +2053,346 @@ namespace FoxColor
         }
     }
 
+    // ---------------- FoxClamp：内置钳制（测试版） ----------------
+
+    static class FoxClamp
+    {
+        [System.Runtime.InteropServices.DllImport("mscms.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool InstallColorProfileW(IntPtr machine, string profile);
+        [System.Runtime.InteropServices.DllImport("mscms.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool UninstallColorProfileW(IntPtr machine, string profile, bool delete);
+        // 0=sRGB 1=Display P3 2=AdobeRGB
+        public static string ProfileName(int target)
+        {
+            if (target == 1) return "FoxClamp-DisplayP3.icm";
+            if (target == 2) return "FoxClamp-AdobeRGB.icm";
+            return "FoxClamp-sRGB.icm";
+        }
+
+        static readonly double[] D50 = { 0.3457, 0.3585 };
+        static readonly double[] D65 = { 0.3127, 0.3290 };
+
+        // ---------- 3x3 矩阵 ----------
+        static double[,] Mul(double[,] a, double[,] b)
+        {
+            var r = new double[3, 3];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < 3; k++) s += a[i, k] * b[k, j];
+                    r[i, j] = s;
+                }
+            return r;
+        }
+
+        static double[,] Inv(double[,] m)
+        {
+            double a = m[0, 0], b = m[0, 1], c = m[0, 2];
+            double d = m[1, 0], e = m[1, 1], f = m[1, 2];
+            double g = m[2, 0], h = m[2, 1], i = m[2, 2];
+            double det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+            var r = new double[3, 3];
+            r[0, 0] = (e * i - f * h) / det; r[0, 1] = (c * h - b * i) / det; r[0, 2] = (b * f - c * e) / det;
+            r[1, 0] = (f * g - d * i) / det; r[1, 1] = (a * i - c * g) / det; r[1, 2] = (c * d - a * f) / det;
+            r[2, 0] = (d * h - e * g) / det; r[2, 1] = (b * g - a * h) / det; r[2, 2] = (a * e - b * d) / det;
+            return r;
+        }
+
+        static double[] XyzOf(double[] xy)
+        {
+            return new double[] { xy[0] / xy[1], 1.0, (1 - xy[0] - xy[1]) / xy[1] };
+        }
+
+        static double[,] RgbToXyz(double[] r, double[] g, double[] b, double[] white)
+        {
+            var P = new double[3, 3];
+            P[0, 0] = r[0] / r[1]; P[0, 1] = g[0] / g[1]; P[0, 2] = b[0] / b[1];
+            P[1, 0] = 1; P[1, 1] = 1; P[1, 2] = 1;
+            P[2, 0] = (1 - r[0] - r[1]) / r[1]; P[2, 1] = (1 - g[0] - g[1]) / g[1]; P[2, 2] = (1 - b[0] - b[1]) / b[1];
+            var W = XyzOf(white);
+            var Pi = Inv(P);
+            var S = new double[3];
+            for (int i = 0; i < 3; i++) S[i] = Pi[i, 0] * W[0] + Pi[i, 1] * W[1] + Pi[i, 2] * W[2];
+            var M = new double[3, 3];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    M[i, j] = P[i, j] * S[j];
+            return M;
+        }
+
+        static readonly double[,] Bradford = new double[,]
+        {
+            { 0.8951, 0.2664, -0.1614 },
+            { -0.7502, 1.7135, 0.0367 },
+            { 0.0389, -0.0685, 1.0296 }
+        };
+
+        static double[,] WhiteAdapt(double[] fromXyz, double[] toXyz)
+        {
+            double[,] Bi = Inv(Bradford);
+            double[] sc = new double[3], tc = new double[3];
+            for (int i = 0; i < 3; i++)
+            {
+                sc[i] = Bradford[i, 0] * fromXyz[0] + Bradford[i, 1] * fromXyz[1] + Bradford[i, 2] * fromXyz[2];
+                tc[i] = Bradford[i, 0] * toXyz[0] + Bradford[i, 1] * toXyz[1] + Bradford[i, 2] * toXyz[2];
+            }
+            var D = new double[3, 3];
+            D[0, 0] = tc[0] / sc[0]; D[1, 1] = tc[1] / sc[1]; D[2, 2] = tc[2] / sc[2];
+            return Mul(Mul(Bi, D), Bradford);
+        }
+
+        // ---------- ICC 写入 ----------
+        static void U32(byte[] b, int o, uint v)
+        {
+            b[o] = (byte)(v >> 24); b[o + 1] = (byte)(v >> 16); b[o + 2] = (byte)(v >> 8); b[o + 3] = (byte)v;
+        }
+        static void U16(byte[] b, int o, ushort v) { b[o] = (byte)(v >> 8); b[o + 1] = (byte)v; }
+        static void S15(byte[] b, int o, double v)
+        {
+            int f = (int)Math.Round(v * 65536.0);
+            b[o] = (byte)(f >> 24); b[o + 1] = (byte)(f >> 16); b[o + 2] = (byte)(f >> 8); b[o + 3] = (byte)f;
+        }
+        static void Ascii(byte[] b, int o, string s)
+        {
+            byte[] a = Encoding.ASCII.GetBytes(s);
+            Buffer.BlockCopy(a, 0, b, o, a.Length);
+        }
+
+        static byte[] AsciiTag(string type, string text)
+        {
+            int len = text.Length + 1;
+            int size = 12 + len;
+            size = (size + 3) / 4 * 4;
+            var d = new byte[size];
+            Ascii(d, 0, type);
+            U32(d, 8, (uint)len);
+            Ascii(d, 12, text);
+            return d;
+        }
+
+        static byte[] XyzTag(double[] xyz)
+        {
+            var d = new byte[20];
+            Ascii(d, 0, "XYZ ");
+            S15(d, 8, xyz[0]); S15(d, 12, xyz[1]); S15(d, 16, xyz[2]);
+            return d;
+        }
+
+        static byte[] CurveTag(double gamma, int n)
+        {
+            var d = new byte[12 + n * 2];
+            Ascii(d, 0, "curv");
+            U32(d, 8, (uint)n);
+            for (int i = 0; i < n; i++)
+            {
+                double x = i / (n - 1.0);
+                double y = Math.Pow(x, gamma);
+                U16(d, 12 + i * 2, (ushort)Math.Round(y * 65535.0));
+            }
+            return d;
+        }
+
+        static byte[] MatrixTag(double[,] m)
+        {
+            var d = new byte[44];
+            Ascii(d, 0, "sf32");
+            int o = 8;
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++) { S15(d, o, m[i, j]); o += 4; }
+            return d;
+        }
+
+        static byte[] Mhc2Tag(double[,] m, double peak)
+        {
+            var d = new byte[132];
+            Ascii(d, 0, "MHC2");
+            U32(d, 8, 2);                 // LUT 分辨率
+            S15(d, 12, 0.0);              // min luminance
+            S15(d, 16, peak);             // peak luminance
+            U32(d, 20, 36);               // matrix offset
+            U32(d, 24, 84);               // lut1
+            U32(d, 28, 100);              // lut2
+            U32(d, 32, 116);              // lut3
+            int o = 36;
+            for (int i = 0; i < 3; i++)
+            {
+                for (int j = 0; j < 3; j++) { S15(d, o, m[i, j]); o += 4; }
+                o += 4;
+            }
+            for (int k = 0; k < 3; k++)
+            {
+                int off = 84 + k * 16;
+                Ascii(d, off, "sf32");
+                S15(d, off + 8, 0.0);
+                S15(d, off + 12, 1.0);
+            }
+            return d;
+        }
+
+        static byte[] BuildProfile(int target, PanelInfo panel)
+        {
+            double[] tr, tg, tb;
+            if (target == 1) { tr = new double[] { 0.680, 0.320 }; tg = new double[] { 0.265, 0.690 }; tb = new double[] { 0.150, 0.060 }; }
+            else if (target == 2) { tr = new double[] { 0.64, 0.33 }; tg = new double[] { 0.21, 0.71 }; tb = new double[] { 0.15, 0.06 }; }
+            else { tr = new double[] { 0.64, 0.33 }; tg = new double[] { 0.30, 0.60 }; tb = new double[] { 0.15, 0.06 }; }
+
+            double[] nr = { panel.EdidRx, panel.EdidRy };
+            double[] ng = { panel.EdidGx, panel.EdidGy };
+            double[] nb = { panel.EdidBx, panel.EdidBy };
+            if (panel.EdidRx <= 0 || panel.EdidGx <= 0 || panel.EdidBx <= 0)
+            {
+                nr = new double[] { 0.680, 0.320 }; ng = new double[] { 0.265, 0.690 }; nb = new double[] { 0.150, 0.060 };
+            }
+
+            double[,] Mt = RgbToXyz(tr, tg, tb, D65);
+            double[,] Mn = RgbToXyz(nr, ng, nb, D65);
+            double[,] M = Mul(Mt, Inv(Mn));
+            double[,] brad = WhiteAdapt(XyzOf(D65), XyzOf(D50));
+            double[,] pcs = Mul(brad, Mt);
+
+            double gamma = panel.Gamma > 1.0 ? panel.Gamma : 2.2;
+            string desc = "MHC2 for " + ProfileName(target) + " (" + panel.Manufacturer + panel.ProductCode.ToString("X4") + ")";
+
+            var tags = new List<string>();
+            var datas = new List<byte[]>();
+            tags.Add("desc"); datas.Add(AsciiTag("desc", desc));
+            tags.Add("cprt"); datas.Add(AsciiTag("cprt", "No copyright. Generated by FoxColor FoxClamp"));
+            tags.Add("chad"); datas.Add(MatrixTag(brad));
+            tags.Add("wtpt"); datas.Add(XyzTag(XyzOf(D50)));
+            tags.Add("rXYZ"); datas.Add(XyzTag(new double[] { pcs[0, 0], pcs[1, 0], pcs[2, 0] }));
+            tags.Add("gXYZ"); datas.Add(XyzTag(new double[] { pcs[0, 1], pcs[1, 1], pcs[2, 1] }));
+            tags.Add("bXYZ"); datas.Add(XyzTag(new double[] { pcs[0, 2], pcs[1, 2], pcs[2, 2] }));
+            tags.Add("rTRC"); datas.Add(CurveTag(gamma, 4096));
+            tags.Add("gTRC"); datas.Add(CurveTag(gamma, 4096));
+            tags.Add("bTRC"); datas.Add(CurveTag(gamma, 4096));
+            tags.Add("lumi"); datas.Add(XyzTag(new double[] { 0, 80, 0 }));
+            tags.Add("MHC2"); datas.Add(Mhc2Tag(M, 80));
+
+            int tableSize = 4 + tags.Count * 12;
+            int offset = 128 + tableSize;
+            var header = new byte[128];
+            header[8] = 0x04; header[9] = 0x30;
+            Ascii(header, 12, "mntr"); Ascii(header, 16, "RGB "); Ascii(header, 20, "XYZ ");
+            U16(header, 24, 2026); U16(header, 26, 3); U16(header, 28, 1);
+            Ascii(header, 36, "acsp"); Ascii(header, 40, "MSFT");
+            S15(header, 68, 0.9642); S15(header, 72, 1.0); S15(header, 76, 0.8249);
+            Ascii(header, 80, "FoxC");
+
+            var table = new byte[tableSize];
+            U32(table, 0, (uint)tags.Count);
+            var blocks = new List<byte[]>();
+            for (int i = 0; i < tags.Count; i++)
+            {
+                byte[] d = datas[i];
+                int pad = (4 - (d.Length % 4)) % 4;
+                if (pad != 0) { var nd = new byte[d.Length + pad]; Buffer.BlockCopy(d, 0, nd, 0, d.Length); d = nd; }
+                blocks.Add(d);
+                Ascii(table, 4 + i * 12, tags[i]);
+                U32(table, 8 + i * 12, (uint)offset);
+                U32(table, 12 + i * 12, (uint)d.Length);
+                offset += d.Length;
+            }
+
+            var profile = new byte[offset];
+            U32(header, 0, (uint)offset);
+            Buffer.BlockCopy(header, 0, profile, 0, 128);
+            Buffer.BlockCopy(table, 0, profile, 128, table.Length);
+            int pos = 128 + table.Length;
+            for (int i = 0; i < blocks.Count; i++) { Buffer.BlockCopy(blocks[i], 0, profile, pos, blocks[i].Length); pos += blocks[i].Length; }
+            return profile;
+        }
+
+        public static string GenerateToFile(int target, string path)
+        {
+            try
+            {
+                byte[] p = BuildProfile(target, PanelInfo.Load());
+                File.WriteAllBytes(path, p);
+                return "foxclamp gen target=" + target + " bytes=" + p.Length + " " + path;
+            }
+            catch (Exception ex) { return "foxclamp FAIL " + ex.GetType().Name + ": " + ex.Message; }
+        }
+
+        static PanelInfo _panel;
+        static readonly Dictionary<int, byte[]> _profiles = new Dictionary<int, byte[]>();
+        static readonly HashSet<int> _installed = new HashSet<int>();
+
+        static PanelInfo Panel()
+        {
+            if (_panel == null) _panel = PanelInfo.Load();
+            return _panel;
+        }
+
+        public static void Invalidate()
+        {
+            lock (_profiles) { _profiles.Clear(); _installed.Clear(); }
+            _panel = null;
+        }
+
+        static byte[] ProfileBytes(int target)
+        {
+            lock (_profiles)
+            {
+                byte[] b;
+                if (!_profiles.TryGetValue(target, out b))
+                {
+                    b = BuildProfile(target, Panel());
+                    _profiles[target] = b;
+                }
+                return b;
+            }
+        }
+
+        public static void Prebuild()
+        {
+            try { for (int t = 0; t < 3; t++) ProfileBytes(t); } catch { }
+        }
+
+        static void Install(int target)
+        {
+            byte[] bytes = ProfileBytes(target);
+            string name = ProfileName(target);
+            string dest = Path.Combine(Icc.ProfileDir, name);
+            if (_installed.Contains(target) && File.Exists(dest) && new FileInfo(dest).Length == bytes.Length) return;
+            File.WriteAllBytes(dest, bytes);
+            try { UninstallColorProfileW(IntPtr.Zero, dest, false); } catch { }
+            try { InstallColorProfileW(IntPtr.Zero, dest); } catch { }
+            _installed.Add(target);
+        }
+
+        // 启动时在后台把三个 profile 都建好、装好，切换时只做关联
+        public static void Preinstall()
+        {
+            try
+            {
+                for (int t = 0; t < 3; t++)
+                {
+                    Install(t);
+                }
+            }
+            catch { }
+        }
+
+        public static bool Apply(int target, out string detail)
+        {
+            try
+            {
+                Install(target);
+                return Icc.SetDefaultProfile(ProfileName(target), out detail);
+            }
+            catch (Exception ex)
+            {
+                detail = ex.GetType().Name + ": " + ex.Message;
+                return false;
+            }
+        }
+
+        public static bool Disable(out string detail)
+        {
+            return Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out detail);
+        }
+    }
     // ---------------- 面板磁贴（悬停动画 + 选中态） ----------------
 
     class TileControl : Control
@@ -1940,9 +2574,15 @@ namespace FoxColor
             if (!testMode)
             {
                 if (ExternalIccActive) ApplyExternalIcc(Config.IccChoice);
+                else if (BuiltInClamp)
+                {
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate { FoxClamp.Preinstall(); });
+                    if (Config.ClampAuto) BuiltInApplyTarget(_mode);
+                }
                 else { PrepareTarget(); EnsureClamp(); }   // 按模式准备色域 preset + 钳制工具
             }
             _starting = false;
+            if (!testMode) ApplyTrayHidden();
         }
 
         // 钳制工具守护：没在跑就拉起来（60 秒内不重复尝试，避免崩溃循环）
@@ -1950,7 +2590,7 @@ namespace FoxColor
         {
             lock (_clampLock)
             {
-                if (ExternalIccActive) return;
+                if (ExternalIccActive || BuiltInClamp || _mode == "native") return;
                 if (!Config.ClampAuto) return;
                 if (Clamp.IsRunning()) return;
                 if ((DateTime.Now - _lastClampStart).TotalSeconds < 60) return;
@@ -2092,6 +2732,9 @@ namespace FoxColor
                     + Lang.T(" 次 · ", " times · ") + _lastReapply));
 
             _menu.Items.Add(new ToolStripSeparator());
+            var guide = new ToolStripMenuItem(Lang.T("模式说明", "Mode guide"));
+            guide.Click += delegate { ShowModeGuide(); };
+            _menu.Items.Add(guide);
             var about = new ToolStripMenuItem(Lang.T("关于 FoxColor", "About FoxColor"));
             about.Click += delegate { ShowAbout(); };
             _menu.Items.Add(about);
@@ -2259,6 +2902,34 @@ namespace FoxColor
             var msFactory = new ToolStripMenuItem(Lang.T("恢复出厂设置", "Factory reset"));
             msFactory.Click += delegate { ResetFactory(); };
             mSet.DropDownItems.Add(msFactory);
+            var msGuide = new ToolStripMenuItem(Lang.T("模式说明", "Mode guide"));
+            msGuide.Click += delegate { ShowModeGuide(); };
+            mSet.DropDownItems.Add(msGuide);
+            var msTray = new ToolStripMenuItem(Lang.T("隐藏钳制工具托盘图标", "Hide clamp tray icon"));
+            msTray.Checked = Config.TrayHidden;
+            msTray.Click += delegate
+            {
+                Config.TrayHidden = !Config.TrayHidden;
+                msTray.Checked = Config.TrayHidden;
+                string d;
+                bool ok = Clamp.SetTrayIconHidden(Config.TrayHidden, out d);
+                Log.Write("clamp", "tray_hidden=" + Config.TrayHidden + " ok=" + ok + " " + d);
+            };
+            mSet.DropDownItems.Add(msTray);
+            var mEngine = new ToolStripMenuItem(Lang.T("钳制引擎", "Clamp engine"));
+            var eMs = new ToolStripMenuItem("msovideo（外部）");
+            eMs.Checked = Config.Engine == "msovideo";
+            eMs.Click += delegate { Config.Engine = "msovideo"; ReapplyEngine(); };
+            var eFox = new ToolStripMenuItem("FoxClamp（内置）");
+            eFox.Checked = Config.Engine == "foxclamp";
+            eFox.Click += delegate { Config.Engine = "foxclamp"; ReapplyEngine(); };
+            var eOff = new ToolStripMenuItem(Lang.T("关闭钳制", "Clamp off"));
+            eOff.Checked = Config.Engine == "off";
+            eOff.Click += delegate { Config.Engine = "off"; ReapplyEngine(); };
+            mEngine.DropDownItems.Add(eMs);
+            mEngine.DropDownItems.Add(eFox);
+            mEngine.DropDownItems.Add(eOff);
+            mSet.DropDownItems.Add(mEngine);
             mSet.DropDownItems.Add(new ToolStripSeparator());
 
             var mIcc = new ToolStripMenuItem(Lang.T("颜色配置（ICC）", "Color profile (ICC)"));
@@ -2327,7 +2998,7 @@ namespace FoxColor
 
             // ---- 磁贴 ----
             _panelTiles = new List<TileControl>();
-            int tileW = S(86), tileH = S(110), gap = S(7), x0 = S(20);
+            int tileW = S(76), tileH = S(110), gap = S(5), x0 = S(20);
             for (int i = 0; i < Modes.All.Length; i++)
             {
                 ModeDef m = Modes.All[i];
@@ -2337,7 +3008,7 @@ namespace FoxColor
                 t.ModeId = m.Id;
                 t.Caption = m.Label;
                 t.Icon = Glyph(m.Id, S(36));
-                t.Font = f.Font;
+                t.Font = new Font(f.Font.FontFamily, 8.5F);
                 t.SetBounds(x0 + idx * (tileW + gap), S(68), tileW, tileH);
                 string id = m.Id;
                 t.Click += delegate { SelectMode(id); };
@@ -2492,6 +3163,9 @@ namespace FoxColor
             _tbGG.Value = _adj.GG;
             _tbBB.Value = _adj.BB;
             _tbT.Value = _adj.T;
+            bool nat = _mode == "native";
+            _tbB.Enabled = _tbC.Enabled = _tbG.Enabled = _tbR.Enabled = !nat;
+            _tbGG.Enabled = _tbBB.Enabled = _tbT.Enabled = !nat;
             _loadingAdj = false;
         }
 
@@ -2555,7 +3229,7 @@ namespace FoxColor
                     _presetIdx = -1;
                 }
                 string det;
-                bool ok = Icc.SetDefaultProfile(path, out det);
+                bool ok = Icc.InstallAndAssociate(path, out det);
                 Gamma.Apply(Modes.BuildRamp(Modes.Get("srgb"), Adj.Defaults(Modes.Get("srgb"))));
                 Log.Write("icc", "external " + path + " ok=" + ok + " " + det);
             });
@@ -2571,6 +3245,8 @@ namespace FoxColor
         public string IccCli(string action, string arg)
         {
             action = (action ?? "").Trim().ToLowerInvariant();
+            if (action == "status")
+                return "icc status choice=" + Config.IccChoice + " exists=" + File.Exists(Config.IccChoice) + " data=" + Paths.DataDir() + " now=" + Icc.CurrentName();
             if (action == "list")
             {
                 var sb = new StringBuilder();
@@ -2584,7 +3260,7 @@ namespace FoxColor
                 if (!File.Exists(arg)) return "icc FAIL 文件不存在 " + arg;
                 lock (_clampLock) { string d; Clamp.Stop(out d); _presetIdx = -1; }
                 string det;
-                bool ok = Icc.SetDefaultProfile(arg, out det);
+                bool ok = Icc.InstallAndAssociate(arg, out det);
                 Gamma.Apply(Modes.BuildRamp(Modes.Get("srgb"), Adj.Defaults(Modes.Get("srgb"))));
                 if (ok) Config.IccChoice = arg;
                 _watchdog = false;
@@ -2613,10 +3289,108 @@ namespace FoxColor
             return idx >= 0 ? (idx + 1).ToString() : null;
         }
 
+        void ApplyTrayHidden()
+        {
+            if (!Config.TrayHidden) return;
+            string d;
+            bool ok = Clamp.SetTrayIconHidden(true, out d);
+            Log.Write("clamp", "tray hidden ok=" + ok + " " + d);
+        }
+
+        bool BuiltInClamp { get { return Config.Engine == "foxclamp"; } }
+
+        int _clampSeq;
+
+        void BuiltInApplyTarget(string mode)
+        {
+            if (Config.Engine == "off") return;
+            int seq = ++_clampSeq;
+            string m = mode;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                if (seq != _clampSeq) return;
+                try
+                {
+                    if (Clamp.IsRunning())
+                    {
+                        lock (_clampLock)
+                        {
+                            if (seq != _clampSeq) return;
+                            string d0;
+                            Clamp.Stop(out d0);
+                            _presetIdx = -1;
+                            Log.Write("foxclamp", "stop external: " + d0);
+                        }
+                    }
+                    if (seq != _clampSeq) return;
+                    if (m == "native")
+                    {
+                        string d0;
+                        FoxClamp.Disable(out d0);
+                        Log.Write("foxclamp", "native off " + d0);
+                        return;
+                    }
+                    int target = m == "adobe" ? 2 : (m == "p3" ? 1 : 0);
+                    string det;
+                    bool ok = FoxClamp.Apply(target, out det);
+                    Log.Write("foxclamp", "target=" + target + " ok=" + ok + " " + det);
+                }
+                catch (Exception ex) { Log.Write("foxclamp", "FAIL " + ex.GetType().Name + ": " + ex.Message); }
+            });
+        }
+
+        void ReapplyEngine()
+        {
+            if (BuiltInClamp) BuiltInApplyTarget(_mode);
+            else if (Config.Engine == "off")
+            {
+                string d;
+                FoxClamp.Disable(out d);
+                lock (_clampLock) { if (Clamp.IsRunning()) Clamp.Stop(out d); }
+            }
+            else
+            {
+                ApplyMode(_mode, "手动");
+                if (Config.ClampAuto) ToggleClamp(true);
+            }
+            BuildMenu();
+            if (_panelForm != null) { _panelForm.Close(); ShowPanel(); }
+        }
+
+        // 原生模式关钳制；其他模式如果钳制本该开着就重新拉起来
+        void SyncClampForMode(string mode)
+        {
+            if (ExternalIccActive) return;
+            if (BuiltInClamp)
+            {
+                if (Config.Engine == "off") return;
+                if (mode == "native" || !Config.ClampAuto) { BuiltInApplyTarget("native"); return; }
+                BuiltInApplyTarget(mode);
+                return;
+            }
+            if (mode == "native")
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    lock (_clampLock)
+                    {
+                        string d;
+                        Clamp.Stop(out d);
+                        _presetIdx = -1;
+                        string det;
+                        Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out det);
+                        Log.Write("clamp", "native: " + d + " icc=" + det);
+                    }
+                });
+                return;
+            }
+            if (Config.ClampAuto && !Clamp.IsRunning() && !_clampBusy) ToggleClamp(true);
+        }
+
         // 切模式后，target 不同就重启钳制工具切 preset（后台，不卡界面）
         void ApplyTargetAsync(string mode)
         {
-            if (_starting || ExternalIccActive || !Config.TargetAuto || !Icc.IsClamped()) return;
+            if (_starting || ExternalIccActive || BuiltInClamp || _mode == "native" || !Config.TargetAuto || !Icc.IsClamped()) return;
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 lock (_clampLock)
@@ -2646,7 +3420,8 @@ namespace FoxColor
         {
             lock (_clampLock)
             {
-                if (!Config.TargetAuto || !Config.ClampAuto) return;
+                if (BuiltInClamp) { if (Config.ClampAuto) BuiltInApplyTarget(_mode); return; }
+                if (!Config.TargetAuto || !Config.ClampAuto || _mode == "native") return;
                 string exe = Clamp.FindTool();
                 if (exe == null) return;
                 int want = DesiredTarget();
@@ -2726,7 +3501,13 @@ namespace FoxColor
         void UpdateHint()
         {
             if (_hintLabel == null) return;
-            if (_mode == "adobe" || _mode == "p3")
+            if (_mode == "native")
+            {
+                _hintLabel.Text = Lang.T(
+                    "原生：LUT 恒等、色域钳制已关闭，让面板原生色域和白点直出（相当于 True Color 的 Gamer）。",
+                    "Native: identity LUT, clamp off - the panel's native gamut and white point pass through (like True Color's Gamer).");
+            }
+            else if (_mode == "adobe" || _mode == "p3")
             {
                 if (Config.TargetAuto)
                     _hintLabel.Text = Lang.T(
@@ -2759,6 +3540,29 @@ namespace FoxColor
             if (_clampBusy) return;
             _clampBusy = true;
             if (_panelClamp != null && !_panelClamp.IsDisposed) _panelClamp.Enabled = false;
+            if (BuiltInClamp)
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string detail;
+                    bool ok;
+                    try
+                    {
+                        if (on)
+                        {
+                            int t = _mode == "adobe" ? 2 : (_mode == "p3" ? 1 : 0);
+                            ok = FoxClamp.Apply(t, out detail);
+                        }
+                        else ok = FoxClamp.Disable(out detail);
+                    }
+                    catch (Exception ex) { ok = false; detail = ex.GetType().Name + ": " + ex.Message; }
+                    _clampMsg = (ok
+                        ? (on ? Lang.T("钳制已开启（FoxClamp）", "clamp enabled (FoxClamp)") : Lang.T("钳制已关闭，ICC 恢复 sRGB", "clamp disabled, ICC restored"))
+                        : Lang.T("钳制切换失败：", "clamp toggle failed: "))
+                        + " · " + detail;
+                });
+                return;
+            }
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 string detail;
@@ -2770,6 +3574,7 @@ namespace FoxColor
                     int pi;
                     string pa = DesiredPresetArg();
                     if (pa != null && int.TryParse(pa, out pi)) _presetIdx = pi - 1;
+                    ApplyTrayHidden();
                 }
                 _clampMsg = (ok
                     ? (on ? Lang.T("钳制已开启", "clamp enabled") : Lang.T("钳制已关闭，ICC 恢复 sRGB", "clamp disabled, ICC restored"))
@@ -2852,6 +3657,11 @@ namespace FoxColor
                             using (var b = new SolidBrush(red)) g.FillEllipse(b, 12, 12, 6, 6);
                             using (var b = new SolidBrush(green)) g.FillEllipse(b, 22, 12, 6, 6);
                             using (var b = new SolidBrush(blue)) g.FillEllipse(b, 17, 22, 6, 6);
+                            break;
+                        case "native":
+                            using (var rp = new Pen(red, 4f)) g.DrawArc(rp, 7, 7, 26, 26, 180, 110);
+                            using (var gp = new Pen(green, 4f)) g.DrawArc(gp, 7, 7, 26, 26, 300, 110);
+                            using (var bp = new Pen(blue, 4f)) g.DrawArc(bp, 7, 7, 26, 26, 60, 110);
                             break;
                     }
                 }
@@ -2948,6 +3758,81 @@ namespace FoxColor
             sb.AppendLine((_panel == null ? "" : _panel.Gpu));
             sb.AppendLine("NVIDIA " + Clamp.NvidiaVersion(Clamp.DriverVersion()));
             return sb.ToString();
+        }
+
+        string ModeGuideText()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(Lang.T("模式说明（参数就是「模式设置」里显示的值）", "Mode guide (values are what the mode settings show)"));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("游戏玩家   亮100 对比112 伽马92  色温7000K  RGB100", "Gamer      B100 C112 G92  T7000K  RGB100"));
+            sb.AppendLine(Lang.T("    提对比、压伽马，暗部更清楚；对应 True Color 的「游戏玩家」。", "    More contrast, lower gamma; matches True Color's Gamer look."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("抗蓝光     亮93  对比95  伽马105 色温5500K  RGB100", "Anti-Blue  B93  C95  G105 T5500K  RGB100"));
+            sb.AppendLine(Lang.T("    暖白点、降亮度；对应「抗蓝光」。", "    Warmer white, dimmer; matches Anti-Blue."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("sRGB       亮100 对比100 伽马100 色温6500K  RGB100", "sRGB       B100 C100 G100 T6500K  RGB100"));
+            sb.AppendLine(Lang.T("    标准显示；对应「sRGB」。", "    Standard; matches sRGB."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("AdobeRGB   亮100 对比100 伽马100 色温6500K  RGB100", "AdobeRGB   B100 C100 G100 T6500K  RGB100"));
+            sb.AppendLine(Lang.T("Display P3 同上", "Display P3 same as above"));
+            sb.AppendLine(Lang.T("    色域模式：LUT 改不了色域，要靠钳制切 target（需 msovideo）。", "    Gamut modes: LUT cannot change gamut; the clamp target does."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("文书处理   亮102 对比96  伽马97  色温6500K  RGB100", "Office     B102 C96  G97  T6500K  RGB100"));
+            sb.AppendLine(Lang.T("    略提亮、降对比；对应「文书处理」。", "    Slightly brighter, lower contrast; matches Office."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("电影       亮98  对比110 伽马105 色温6800K  RGB100", "Movie      B98  C110 G105 T6800K  RGB100"));
+            sb.AppendLine(Lang.T("    暖、对比强；对应「电影」。", "    Warm, high contrast; matches Movie."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("自定义     亮100 对比100 伽马100 色温6500K  RGB100", "Custom     B100 C100 G100 T6500K  RGB100"));
+            sb.AppendLine(Lang.T("    从恒等开始自己调。", "    Start from identity and tune."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("原生       LUT 恒等 + 关闭钳制", "Native     identity LUT + clamp off"));
+            sb.AppendLine(Lang.T("    面板原生色域和白点直出，对应 True Color 的 Gamer（不校正）。", "    Panel native gamut/white point, like True Color Gamer (unmanaged)."));
+            sb.AppendLine();
+            sb.AppendLine(Lang.T("滑块范围：亮度/对比 50–150，伽马 70–130，RGB 80–120，色温 4000–10000K。",
+                "Ranges: brightness/contrast 50-150, gamma 70-130, RGB 80-120, temp 4000-10000K."));
+            sb.AppendLine(Lang.T("每个模式单独保存；「恢复本模式默认」回到内置值。",
+                "Each mode is saved separately; Reset returns to its built-in defaults."));
+            sb.AppendLine(Lang.T("LUT 只能调 gamma/色温/亮度/对比，色域要靠 msovideo 钳制。",
+                "LUT handles gamma/white point/brightness/contrast; gamut needs the msovideo clamp."));
+            return sb.ToString();
+        }
+
+        void ShowModeGuide()
+        {
+            if (_about != null && !_about.IsDisposed) { _about.Activate(); return; }
+            var f = new BufferedForm();
+            f.Text = Lang.T("模式说明 · FoxColor V", "Mode guide · FoxColor V") + Program.Version;
+            f.Icon = Program.AppIcon(32);
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = false;
+            f.MinimizeBox = false;
+            f.ClientSize = new Size(600, 520);
+
+            var close = new Button();
+            close.Text = Lang.T("关闭", "Close");
+            close.Dock = DockStyle.Bottom;
+            close.Height = 36;
+            close.Click += delegate { f.Close(); };
+
+            var tb = new TextBox();
+            tb.Multiline = true;
+            tb.ReadOnly = true;
+            tb.ScrollBars = ScrollBars.Vertical;
+            tb.BorderStyle = BorderStyle.None;
+            tb.Dock = DockStyle.Fill;
+            tb.BackColor = SystemColors.Window;
+            tb.Font = SystemFonts.MessageBoxFont;
+            tb.Text = ModeGuideText();
+
+            f.Controls.Add(tb);
+            f.Controls.Add(close);
+            f.FormClosed += delegate { _about = null; };
+            _about = f;
+            f.Show();
+            f.Activate();
         }
 
         void ShowAbout()
@@ -3163,6 +4048,7 @@ namespace FoxColor
             UpdateModeMenu();
             UpdateHint();
             ApplyTargetAsync(id);
+            SyncClampForMode(id);
 
             if (reason != "启动" && reason != "手动")
             {
@@ -3485,6 +4371,7 @@ namespace FoxColor
             Icc.InitDevice();
             sb.AppendLine("device: " + Icc.Device);
             sb.AppendLine("icc: " + Icc.Current());
+            sb.AppendLine("icc-inst: " + Icc.DebugInfo());
             var profs = Icc.List();
             sb.AppendLine("profiles: " + profs.Count);
             for (int i = 0; i < profs.Count; i++) sb.AppendLine("  " + profs[i]);
@@ -3547,6 +4434,41 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
