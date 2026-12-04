@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.0";   // 每次发版 +0.01
+        public const string Version = "3.01";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1218,7 +1218,18 @@ namespace FoxColor
         }
 
         // 找到当前显示器的设备实例号（0000/0001/...），用于写 per-user 关联
+        static string _cachedInst;
+        public static void InvalidateInstance() { _cachedInst = null; }
+
         public static string FindDisplayInstance()
+        {
+            if (!string.IsNullOrEmpty(_cachedInst)) return _cachedInst;
+            string r = FindDisplayInstanceCore();
+            if (!string.IsNullOrEmpty(r)) _cachedInst = r;
+            return r;
+        }
+
+        static string FindDisplayInstanceCore()
         {
             if (string.IsNullOrEmpty(MonitorId) || _monitorEdid == null)
             {
@@ -1422,7 +1433,7 @@ namespace FoxColor
                 }
                 IntPtr result;
                 Native.SendMessageTimeout(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE,
-                    IntPtr.Zero, "ICM", 2, 80, out result);
+                    IntPtr.Zero, "ICM", 2, 20, out result);
 
                 // 先确认注册表写进去了（GDI 的 ICC 缓存可能在本进程里滞后）
                 string written = null;
@@ -1435,18 +1446,6 @@ namespace FoxColor
                 {
                     detail = "写入校验失败（" + written + "）";
                     return false;
-                }
-                // 只做一次很短的确认，不阻塞 UI；颜色变换由 Windows 异步生效
-                if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    detail = "已切换 " + profileName;
-                    return true;
-                }
-                System.Threading.Thread.Sleep(60);
-                if (string.Equals(CurrentName(), profileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    detail = "已切换 " + profileName;
-                    return true;
                 }
                 detail = "已写入 " + profileName + "（异步生效）";
                 return true;
@@ -2327,6 +2326,7 @@ namespace FoxColor
         public static void Invalidate()
         {
             lock (_profiles) { _profiles.Clear(); _installed.Clear(); }
+            Icc.InvalidateInstance();
             _panel = null;
         }
 
@@ -4434,6 +4434,10 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
 
 
 

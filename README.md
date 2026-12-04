@@ -1,4 +1,4 @@
-# FoxColor
+﻿# FoxColor
 
 **给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，9 档色彩模式一键切，每档独立调亮度 / 对比 / 伽马 / RGB / 色温；**内置 FoxClamp 真色域钳制**（sRGB / Display P3 / AdobeRGB），不再依赖第三方工具。
 
@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.0-green)
+![Version](https://img.shields.io/badge/version-3.01-green)
 
 ## 为什么做这个
 
@@ -167,3 +167,4 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+

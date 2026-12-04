@@ -2,6 +2,11 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 3.01 — 2026-12-05
+
+- 切换提速：缓存显示实例、去掉 ICC 回读确认、广播超时 80ms→20ms；实测 0.15–0.22 秒
+- 修复启动时 Preinstall 与 Apply 并发写同一个 profile 的竞争（文件占用导致应用失败）
+- profile 安装改为「临时文件 + mscms 安装」，避免直接写 spool 目录被 Windows 占用报错
 ## 3.0 — 2026-12-05
 
 - 内置 FoxClamp 钳制引擎：从 EDID 读面板原色，计算「目标色域 → 原生」矩阵，自己生成 ICC v4（rXYZ/gXYZ/bXYZ、TRC、chad、wtpt、lumi、MHC2），安装并关联，不再依赖 msovideo_srgb
@@ -153,6 +158,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 
