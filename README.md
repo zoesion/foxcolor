@@ -156,6 +156,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:winexe `
 ## 路线图
 
 - **多显示器支持**（暂缓）：每块屏独立的模式、调色和钳制 target。评估后暂不实现，设计和测试计划保留在 [docs/multimon-plan.md](docs/multimon-plan.md)。
+- **矩阵优化**（已评估，不做）：和 msovideo 的 OptimizeMatrix 差异 <0.86 ΔE，低于人眼阈值；评估方法和结论见 [docs/matrix-optimization.md](docs/matrix-optimization.md)。
 
 ## 许可
 
@@ -173,6 +174,7 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+
 
 
 

@@ -1,4 +1,4 @@
-# FoxColor
+﻿# FoxColor
 
 **A True Color replacement for Windows laptops.** One portable exe, nine color modes with per-mode brightness / contrast / gamma / RGB / temperature, plus a built-in FoxClamp gamut clamp (sRGB / Display P3 / AdobeRGB) that generates ICC profiles from EDID — no third-party tool required.
 
@@ -156,7 +156,9 @@ Or run `build.ps1`.
 ## Roadmap
 
 - **Multi-monitor support** (deferred): per-display mode, tuning and clamp target. Design and test plan kept in [docs/multimon-plan.md](docs/multimon-plan.md).
+- **Matrix optimization** (evaluated, not adopted): difference vs msovideo's OptimizeMatrix is below 0.86 ΔE, under the just-noticeable threshold. Method and decision in [docs/matrix-optimization.md](docs/matrix-optimization.md).
 
 ## License
 
 MIT (see LICENSE). No msovideo_srgb code is included or required; the external engine is only invoked as an optional compatibility path.
+
