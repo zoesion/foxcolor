@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.06";   // 每次发版 +0.01
+        public const string Version = "3.07";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -168,6 +168,16 @@ namespace FoxColor
             {
                 var probe = new TrayApp(false, true);
                 Finish(probe.PanelShot(shotAdj, true));
+                probe.ShutdownForTest();
+                return;
+            }
+
+            string shotUpd = ArgValue(args, "--panel-shot-update");
+            if (shotUpd != null)
+            {
+                var probe = new TrayApp(false, true);
+                probe.SetUpdateTagForTest("9.99");
+                Finish(probe.PanelShot(shotUpd));
                 probe.ShutdownForTest();
                 return;
             }
@@ -2685,6 +2695,7 @@ namespace FoxColor
         string _lastAction = "启动";
         Form _support;
         string _updateTag = "";
+        LinkLabel _updateBadge;
         bool _watchdog = true;
         volatile string _pending;
         DateTime _windowStart = DateTime.Now;
@@ -3168,6 +3179,20 @@ namespace FoxColor
             info.ForeColor = Color.FromArgb(90, 96, 106);
             info.SetBounds(S(84), S(42), S(690), S(18));
             body.Controls.Add(info);
+
+            _updateBadge = new LinkLabel();
+            _updateBadge.AutoSize = false;
+            _updateBadge.TextAlign = ContentAlignment.MiddleRight;
+            _updateBadge.SetBounds(S(500), S(8), S(260), S(24));
+            _updateBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _updateBadge.Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 9F, FontStyle.Bold);
+            _updateBadge.LinkColor = Color.FromArgb(214, 30, 48);
+            _updateBadge.ActiveLinkColor = Color.FromArgb(170, 20, 35);
+            _updateBadge.LinkBehavior = LinkBehavior.HoverUnderline;
+            _updateBadge.Text = UpdateBadgeText();
+            _updateBadge.Visible = _updateTag != "";
+            _updateBadge.LinkClicked += delegate { CheckUpdateUI(true); };
+            body.Controls.Add(_updateBadge);
 
             // ---- 磁贴 ----
             _panelTiles = new List<TileControl>();
@@ -4122,6 +4147,37 @@ namespace FoxColor
             f.Activate();
         }
 
+        string UpdateBadgeText()
+        {
+            return _updateTag == "" ? "" : Lang.T("有新版本 V" + _updateTag + " 可更新", "Update available: V" + _updateTag);
+        }
+
+        void RefreshUpdateBadge()
+        {
+            try
+            {
+                if (_updateBadge == null || _updateBadge.IsDisposed) return;
+                _updateBadge.Text = UpdateBadgeText();
+                _updateBadge.Visible = _updateTag != "";
+            }
+            catch { }
+        }
+
+        void RefreshUpdateBadgeAsync()
+        {
+            try
+            {
+                if (_panelForm != null && !_panelForm.IsDisposed)
+                    _panelForm.BeginInvoke((MethodInvoker)delegate { RefreshUpdateBadge(); });
+            }
+            catch { }
+        }
+
+        public void SetUpdateTagForTest(string tag)
+        {
+            _updateTag = tag;
+        }
+
         void CheckUpdateUI(bool manual)
         {
             ThreadPool.QueueUserWorkItem(delegate
@@ -4140,6 +4196,8 @@ namespace FoxColor
                     }
                     if (!Update.IsNewer)
                     {
+                        _updateTag = "";
+                        RefreshUpdateBadgeAsync();
                         if (manual)
                             MessageBox.Show(
                                 Lang.T("已是最新版本 V" + Program.Version + "。", "You are up to date (V" + Program.Version + ")."),
@@ -4148,6 +4206,7 @@ namespace FoxColor
                         return;
                     }
                     _updateTag = Update.LatestTag;
+                    RefreshUpdateBadgeAsync();
                     var r = MessageBox.Show(
                         Lang.T("发现新版本 V" + Update.LatestTag + "（当前 V" + Program.Version + "）。\n\n现在下载并重启更新吗？",
                             "New version V" + Update.LatestTag + " is available (you have V" + Program.Version + ").\n\nDownload and restart to update now?"),
@@ -4191,16 +4250,9 @@ namespace FoxColor
                 {
                     bool ok = Update.Check();
                     Config.UpdateLast = DateTime.Now.ToString("yyyyMMdd");
-                    if (!ok || !Update.IsNewer) return;
-                    _updateTag = Update.LatestTag;
-                    try
-                    {
-                        _icon.ShowBalloonTip(7000, "FoxColor",
-                            Lang.T("发现新版本 V" + _updateTag + "，右键菜单 → 帮助 → 检查更新",
-                                "New version V" + _updateTag + " available - right-click -> Help -> Check for updates"),
-                            ToolTipIcon.Info);
-                    }
-                    catch { }
+                    if (!ok) return;
+                    _updateTag = Update.IsNewer ? Update.LatestTag : "";
+                    RefreshUpdateBadgeAsync();
                 });
             }
             catch { }
@@ -4926,6 +4978,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
