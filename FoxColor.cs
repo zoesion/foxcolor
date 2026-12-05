@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.07";   // 每次发版 +0.01
+        public const string Version = "3.08";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -2448,6 +2448,59 @@ namespace FoxColor
             return Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out detail);
         }
     }
+    // ---------------- 更新提示（圆角标签） ----------------
+    class UpdateBadgeControl : Control
+    {
+        bool _hover;
+
+        public UpdateBadgeControl()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        public void SetBadge(string text)
+        {
+            Text = text ?? "";
+            int w = TextRenderer.MeasureText(Text, Font).Width + (int)(Height * 0.95);
+            if (w < Height * 2) w = (int)(Height * 2);
+            Width = w;
+        }
+
+        static GraphicsPath Rounded(Rectangle r, int rad)
+        {
+            int d = rad * 2;
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = Rounded(r, Height / 2))
+            using (var fill = new SolidBrush(_hover ? Color.FromArgb(255, 234, 210) : Color.FromArgb(255, 245, 233)))
+            using (var pen = new Pen(Color.FromArgb(243, 210, 166)))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+            }
+            TextRenderer.DrawText(g, Text, Font, r, Color.FromArgb(180, 83, 9),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        }
+    }
+
     // ---------------- 渐变字标 ----------------
     class WordmarkControl : Control
     {
@@ -2695,7 +2748,7 @@ namespace FoxColor
         string _lastAction = "启动";
         Form _support;
         string _updateTag = "";
-        LinkLabel _updateBadge;
+        UpdateBadgeControl _updateBadge;
         bool _watchdog = true;
         volatile string _pending;
         DateTime _windowStart = DateTime.Now;
@@ -3180,19 +3233,14 @@ namespace FoxColor
             info.SetBounds(S(84), S(42), S(690), S(18));
             body.Controls.Add(info);
 
-            _updateBadge = new LinkLabel();
-            _updateBadge.AutoSize = false;
-            _updateBadge.TextAlign = ContentAlignment.MiddleRight;
-            _updateBadge.SetBounds(S(500), S(8), S(260), S(24));
-            _updateBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _updateBadge = new UpdateBadgeControl();
             _updateBadge.Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 9F, FontStyle.Bold);
-            _updateBadge.LinkColor = Color.FromArgb(214, 30, 48);
-            _updateBadge.ActiveLinkColor = Color.FromArgb(170, 20, 35);
-            _updateBadge.LinkBehavior = LinkBehavior.HoverUnderline;
-            _updateBadge.Text = UpdateBadgeText();
-            _updateBadge.Visible = _updateTag != "";
-            _updateBadge.LinkClicked += delegate { CheckUpdateUI(true); };
+            _updateBadge.SetBounds(S(560), S(10), S(180), S(26));
+            _updateBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _updateBadge.Visible = false;
+            _updateBadge.Click += delegate { CheckUpdateUI(true); };
             body.Controls.Add(_updateBadge);
+            RefreshUpdateBadge();
 
             // ---- 磁贴 ----
             _panelTiles = new List<TileControl>();
@@ -4149,7 +4197,7 @@ namespace FoxColor
 
         string UpdateBadgeText()
         {
-            return _updateTag == "" ? "" : Lang.T("有新版本 V" + _updateTag + " 可更新", "Update available: V" + _updateTag);
+            return _updateTag == "" ? "" : Lang.T("有新版本 V" + _updateTag, "V" + _updateTag + " available");
         }
 
         void RefreshUpdateBadge()
@@ -4157,8 +4205,10 @@ namespace FoxColor
             try
             {
                 if (_updateBadge == null || _updateBadge.IsDisposed) return;
-                _updateBadge.Text = UpdateBadgeText();
+                _updateBadge.SetBadge(UpdateBadgeText());
                 _updateBadge.Visible = _updateTag != "";
+                if (_updateBadge.Visible && _updateBadge.Parent != null)
+                    _updateBadge.Left = _updateBadge.Parent.ClientSize.Width - _updateBadge.Width - S(18);
             }
             catch { }
         }
@@ -4978,6 +5028,9 @@ namespace FoxColor
         }
     }
 }
+
+
+
 
 
 
