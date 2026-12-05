@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.04";   // 每次发版 +0.01
+        public const string Version = "3.05";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -2460,26 +2460,16 @@ namespace FoxColor
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
-            float pad = Height * 0.03f;
-            float textX = 0f;
-            var logo = Logo();
-            if (logo != null)
-            {
-                float iconH = Height - pad * 2f;
-                float iconW = iconH * logo.Width / (float)logo.Height;
-                g.DrawImage(logo, new RectangleF(0f, pad, iconW, iconH));
-                textX = iconW + Height * 0.06f;
-            }
-
             var word = Word();
             if (word != null)
             {
-                float wh = Height * 0.86f;
+                float wh = Height * 0.94f;
                 float ww = wh * word.Width / (float)word.Height;
-                g.DrawImage(word, new RectangleF(textX, (Height - wh) / 2f, ww, wh));
+                g.DrawImage(word, new RectangleF(0f, (Height - wh) / 2f, ww, wh));
                 return;
             }
 
+            float textX = 0f;
             float em = Height * 0.68f;
             if (em < 10f) em = 10f;
 
@@ -4570,6 +4560,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
