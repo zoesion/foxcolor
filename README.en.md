@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.05-green)
+![Version](https://img.shields.io/badge/version-3.06-green)
 
 ## Why
 
@@ -63,6 +63,8 @@ Settings → **Clamp engine**:
 - **Tray resident**: double-click opens the panel, right-click switches modes; optional autostart
 - **Auto re-apply** after sleep, unlock, display changes and driver reloads
 - **Mode guide** inside the app (Settings → Mode guide)
+- **Auto-update**: Help → Check for updates; silent once-a-day check, download and restart automatically
+- **Support the developer**: built-in reward page, completely optional
 - Chinese and English UI (`--lang en`)
 - Single file, portable, no admin rights
 
@@ -118,6 +120,7 @@ FoxColor.exe --autostart on|off
 FoxColor.exe --capture-ramp <csv>
 FoxColor.exe --ramp-info <csv>
 FoxColor.exe --dump-mode-ramp <mode> <csv>
+FoxColor.exe --check-update
 FoxColor.exe --clamp-gen <target> <csv>
 ```
 
@@ -161,6 +164,8 @@ Or run `build.ps1`.
 ## License
 
 MIT (see LICENSE). No msovideo_srgb code is included or required; the external engine is only invoked as an optional compatibility path.
+
+
 
 
 

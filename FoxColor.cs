@@ -14,12 +14,14 @@ using System.Windows.Forms;
 using System.Xml;
 using Microsoft.Win32;
 using System.Reflection;
+using System.Net;
+using System.Text.RegularExpressions;
 
 namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.05";   // 每次发版 +0.01
+        public const string Version = "3.06";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -167,6 +169,24 @@ namespace FoxColor
                 var probe = new TrayApp(false, true);
                 Finish(probe.PanelShot(shotAdj, true));
                 probe.ShutdownForTest();
+                return;
+            }
+
+            string supportShot = ArgValue(args, "--support-shot");
+            if (supportShot != null)
+            {
+                var probe = new TrayApp(false, true);
+                Finish(probe.SupportShot(supportShot));
+                probe.ShutdownForTest();
+                return;
+            }
+
+            if (Has(args, "--check-update"))
+            {
+                bool ok = Update.Check();
+                Finish(ok
+                    ? "update current=" + Program.Version + " latest=" + Update.LatestTag + " newer=" + Update.IsNewer + " url=" + Update.DownloadUrl
+                    : "update FAIL " + Update.Error);
                 return;
             }
 
@@ -1146,7 +1166,7 @@ namespace FoxColor
         public static string CurrentName()
         {
             string p = Current();
-            return string.IsNullOrEmpty(p) ? "（无）" : Path.GetFileName(p);
+            return string.IsNullOrEmpty(p) ? Lang.T("（无）", "(none)") : Path.GetFileName(p);
         }
 
         public static List<string> List()
@@ -1357,7 +1377,7 @@ namespace FoxColor
             try
             {
                 string cur = CurrentName();
-                if (string.IsNullOrEmpty(cur) || cur == "（无）") return null;
+                if (string.IsNullOrEmpty(cur) || cur == "（无）" || cur == "(none)") return null;
                 using (var root = Registry.CurrentUser.OpenSubKey(AssocRoot))
                 {
                     if (root == null) return null;
@@ -1618,6 +1638,18 @@ namespace FoxColor
         {
             get { string v; return Read().TryGetValue("clamp_auto", out v) && v == "1"; }
             set { var m = Read(); m["clamp_auto"] = value ? "1" : "0"; Write(m); }
+        }
+
+        public static bool UpdateCheck
+        {
+            get { string v; return !Read().TryGetValue("update_check", out v) || v != "0"; }
+            set { var m = Read(); m["update_check"] = value ? "1" : "0"; Write(m); }
+        }
+
+        public static string UpdateLast
+        {
+            get { string v; return Read().TryGetValue("update_last", out v) ? v : ""; }
+            set { var m = Read(); m["update_last"] = value ?? ""; Write(m); }
         }
 
         public static string ClampPreset
@@ -2651,6 +2683,8 @@ namespace FoxColor
         int _reapplies;
         string _lastReapply = "";
         string _lastAction = "启动";
+        Form _support;
+        string _updateTag = "";
         bool _watchdog = true;
         volatile string _pending;
         DateTime _windowStart = DateTime.Now;
@@ -2665,8 +2699,11 @@ namespace FoxColor
         int _presetIdx = -1;   // 我们最后一次启动钳制工具用的 preset 下标
         bool _exiting;
 
+        bool _testMode;
+
         public TrayApp(bool minimize, bool testMode = false)
         {
+            _testMode = testMode;
             Log.Init();
             _panel = PanelInfo.Load();
             Icc.InitDevice();
@@ -2679,6 +2716,7 @@ namespace FoxColor
             _icon.Text = "FoxColor";
             _icon.Visible = true;
             _icon.DoubleClick += delegate { ShowPanel(); };
+            CheckUpdateSilent();
 
             _menu = new ContextMenuStrip();
             _menu.ShowImageMargin = false;
@@ -3045,10 +3083,10 @@ namespace FoxColor
             };
             mSet.DropDownItems.Add(msTray);
             var mEngine = new ToolStripMenuItem(Lang.T("钳制引擎", "Clamp engine"));
-            var eMs = new ToolStripMenuItem("msovideo（外部）");
+            var eMs = new ToolStripMenuItem(Lang.T("msovideo（外部）", "msovideo (external)"));
             eMs.Checked = Config.Engine == "msovideo";
             eMs.Click += delegate { Config.Engine = "msovideo"; ReapplyEngine(); };
-            var eFox = new ToolStripMenuItem("FoxClamp（内置）");
+            var eFox = new ToolStripMenuItem(Lang.T("FoxClamp（内置）", "FoxClamp (built-in)"));
             eFox.Checked = Config.Engine == "foxclamp";
             eFox.Click += delegate { Config.Engine = "foxclamp"; ReapplyEngine(); };
             var eOff = new ToolStripMenuItem(Lang.T("关闭钳制", "Clamp off"));
@@ -3098,6 +3136,15 @@ namespace FoxColor
             menu.Items.Add(mSet);
 
             var mHelp = new ToolStripMenuItem(Lang.T("帮助", "Help"));
+            var mUpdate = new ToolStripMenuItem(_updateTag == ""
+                ? Lang.T("检查更新", "Check for updates")
+                : Lang.T("检查更新（发现 V" + _updateTag + "）", "Check for updates (V" + _updateTag + " found)"));
+            mUpdate.Click += delegate { CheckUpdateUI(true); };
+            mHelp.DropDownItems.Add(mUpdate);
+            var mSupport = new ToolStripMenuItem(Lang.T("支持开发者", "Support FoxColor"));
+            mSupport.Click += delegate { ShowSupport(); };
+            mHelp.DropDownItems.Add(mSupport);
+            mHelp.DropDownItems.Add(new ToolStripSeparator());
             var mAbout = new ToolStripMenuItem(Lang.T("关于 FoxColor", "About FoxColor"));
             mAbout.Click += delegate { ShowAbout(); };
             mHelp.DropDownItems.Add(mAbout);
@@ -3998,6 +4045,167 @@ namespace FoxColor
             f.Activate();
         }
 
+        static Image LoadImageResource(string name)
+        {
+            try
+            {
+                using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                    if (s != null) return Image.FromStream(s);
+            }
+            catch { }
+            return null;
+        }
+
+        void ShowSupport()
+        {
+            if (_support != null && !_support.IsDisposed) { _support.Activate(); return; }
+
+            var f = new BufferedForm();
+            f.Text = Lang.T("支持开发者", "Support FoxColor");
+            f.Icon = Program.AppIcon(32);
+            f.StartPosition = FormStartPosition.CenterScreen;
+            f.FormBorderStyle = FormBorderStyle.FixedDialog;
+            f.MaximizeBox = false;
+            f.MinimizeBox = false;
+            f.ClientSize = new Size(430, 600);
+            f.BackColor = Color.White;
+
+            var title = new Label();
+            title.Text = Lang.T("支持开发者", "Support the developer");
+            title.Font = new Font(SystemFonts.MessageBoxFont.FontFamily, 13F, FontStyle.Bold);
+            title.ForeColor = Color.FromArgb(32, 36, 44);
+            title.SetBounds(24, 16, 382, 30);
+
+            var l1 = new Label();
+            l1.Text = Lang.T("如果它帮你省下了一个通宵，可以请作者喝杯咖啡。",
+                "If it saved you an all-nighter, consider buying the author a coffee.");
+            l1.SetBounds(24, 54, 382, 54);
+
+            var l2 = new Label();
+            l2.Text = Lang.T("完全自愿，不打赏也能用全部功能。", "Optional - all features stay free.");
+            l2.ForeColor = Color.FromArgb(110, 116, 126);
+            l2.SetBounds(24, 112, 382, 24);
+
+            var pic = new PictureBox();
+            pic.Image = LoadImageResource("support.png");
+            pic.SizeMode = PictureBoxSizeMode.Zoom;
+            pic.BackColor = Color.White;
+            pic.SetBounds(65, 146, 300, 300);
+
+            var cap = new Label();
+            cap.Text = Lang.T("微信赞赏码", "WeChat reward code");
+            cap.TextAlign = ContentAlignment.MiddleCenter;
+            cap.ForeColor = Color.Gray;
+            cap.SetBounds(65, 456, 300, 20);
+
+            var tip = new Label();
+            tip.Text = Lang.T("扫码即可，金额随意", "Scan to support, any amount");
+            tip.TextAlign = ContentAlignment.MiddleCenter;
+            tip.ForeColor = Color.FromArgb(140, 146, 156);
+            tip.SetBounds(65, 478, 300, 20);
+
+            var close = new Button();
+            close.Text = Lang.T("关闭", "Close");
+            close.SetBounds(160, 516, 110, 34);
+            close.Click += delegate { f.Close(); };
+
+            f.Controls.Add(title);
+            f.Controls.Add(l1);
+            f.Controls.Add(l2);
+            f.Controls.Add(pic);
+            f.Controls.Add(cap);
+            f.Controls.Add(tip);
+            f.Controls.Add(close);
+            f.FormClosed += delegate { _support = null; };
+            _support = f;
+            f.Show();
+            f.Activate();
+        }
+
+        void CheckUpdateUI(bool manual)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = Update.Check();
+                try
+                {
+                    if (!ok)
+                    {
+                        if (manual)
+                            MessageBox.Show(
+                                Lang.T("检查更新失败：", "Update check failed: ") + Update.Error,
+                                Lang.T("检查更新", "Check for updates"),
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (!Update.IsNewer)
+                    {
+                        if (manual)
+                            MessageBox.Show(
+                                Lang.T("已是最新版本 V" + Program.Version + "。", "You are up to date (V" + Program.Version + ")."),
+                                Lang.T("检查更新", "Check for updates"),
+                                MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    _updateTag = Update.LatestTag;
+                    var r = MessageBox.Show(
+                        Lang.T("发现新版本 V" + Update.LatestTag + "（当前 V" + Program.Version + "）。\n\n现在下载并重启更新吗？",
+                            "New version V" + Update.LatestTag + " is available (you have V" + Program.Version + ").\n\nDownload and restart to update now?"),
+                        Lang.T("检查更新", "Check for updates"),
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (r != DialogResult.Yes) return;
+
+                    long size;
+                    string file = Update.Download(out size);
+                    if (file == null)
+                    {
+                        MessageBox.Show(
+                            Lang.T("下载失败：", "Download failed: ") + Update.Error,
+                            Lang.T("检查更新", "Check for updates"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    string err;
+                    if (!Update.ApplyAndRestart(file, out err))
+                    {
+                        MessageBox.Show(
+                            Lang.T("启动更新失败：", "Could not start the updater: ") + err,
+                            Lang.T("检查更新", "Check for updates"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    Application.Exit();
+                }
+                catch { }
+            });
+        }
+
+        void CheckUpdateSilent()
+        {
+            try
+            {
+                if (_testMode) return;
+                if (!Config.UpdateCheck) return;
+                if (Config.UpdateLast == DateTime.Now.ToString("yyyyMMdd")) return;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool ok = Update.Check();
+                    Config.UpdateLast = DateTime.Now.ToString("yyyyMMdd");
+                    if (!ok || !Update.IsNewer) return;
+                    _updateTag = Update.LatestTag;
+                    try
+                    {
+                        _icon.ShowBalloonTip(7000, "FoxColor",
+                            Lang.T("发现新版本 V" + _updateTag + "，右键菜单 → 帮助 → 检查更新",
+                                "New version V" + _updateTag + " available - right-click -> Help -> Check for updates"),
+                            ToolTipIcon.Info);
+                    }
+                    catch { }
+                });
+            }
+            catch { }
+        }
+
         ToolStripMenuItem BuildIccMenu()
         {
             var root = new ToolStripMenuItem(Lang.T("校色配置（ICC）", "Color profile (ICC)"));
@@ -4168,7 +4376,7 @@ namespace FoxColor
             if (!ok && id != "default")
                 Log.Write("lut", "回读不一致，暂停自动重刷 mode=" + id + " reason=" + reason);
 
-            _lastAction = "已应用 " + m.Label;
+            _lastAction = Lang.T("已应用 ", "Applied ") + m.Label;
             _icon.Text = Tip();
             UpdateTiles();
             UpdateModeMenu();
@@ -4267,6 +4475,24 @@ namespace FoxColor
         {
             Log.Write("display", "settings changed");
             _pending = "显示设置变化";
+        }
+
+        public string SupportShot(string path)
+        {
+            try
+            {
+                ShowSupport();
+                Application.DoEvents();
+                if (_support == null) return "support FAIL no form";
+                _support.Refresh();
+                using (var bmp = new Bitmap(_support.Width, _support.Height))
+                {
+                    _support.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                return "support ok " + path;
+            }
+            catch (Exception ex) { return "support FAIL " + ex.Message; }
         }
 
         public string PanelShot(string path)
@@ -4468,6 +4694,146 @@ namespace FoxColor
 
     // ---------------- 自检 ----------------
 
+    static class Update
+    {
+        public const string ApiUrl = "https://api.github.com/repos/zoesion/foxcolor/releases/latest";
+        public static string LatestTag = "";
+        public static string DownloadUrl = "";
+        public static string Error = "";
+
+        static void Tls()
+        {
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch { }
+        }
+
+        public static bool Check()
+        {
+            Error = "";
+            LatestTag = "";
+            DownloadUrl = "";
+            try
+            {
+                Tls();
+
+                // 1) 用 releases/latest 的 302 Location 拿 tag，避开 GitHub API 限流
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create("https://github.com/zoesion/foxcolor/releases/latest");
+                    req.AllowAutoRedirect = false;
+                    req.UserAgent = "FoxColor/" + Program.Version;
+                    req.Timeout = 15000;
+                    req.ReadWriteTimeout = 15000;
+                    HttpWebResponse resp = null;
+                    try { resp = (HttpWebResponse)req.GetResponse(); }
+                    catch (WebException we) { resp = we.Response as HttpWebResponse; }
+                    if (resp != null)
+                    {
+                        using (resp)
+                        {
+                            string loc = resp.Headers["Location"];
+                            if (!string.IsNullOrEmpty(loc))
+                            {
+                                int i = loc.LastIndexOf("/v", StringComparison.OrdinalIgnoreCase);
+                                if (i >= 0) LatestTag = loc.Substring(i + 2).Trim('/');
+                            }
+                        }
+                    }
+                }
+                catch { }
+
+                // 2) 退回 API
+                if (LatestTag == "")
+                {
+                    var req = (HttpWebRequest)WebRequest.Create(ApiUrl);
+                    req.UserAgent = "FoxColor/" + Program.Version;
+                    req.Accept = "application/vnd.github+json";
+                    req.Timeout = 15000;
+                    req.ReadWriteTimeout = 15000;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                    {
+                        string json = sr.ReadToEnd();
+                        var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"v?([0-9.]+)\"");
+                        if (!m.Success) { Error = "no tag_name"; return false; }
+                        LatestTag = m.Groups[1].Value;
+                    }
+                }
+
+                if (LatestTag == "") { Error = "no latest tag"; return false; }
+                DownloadUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe";
+                return true;
+            }
+            catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return false; }
+        }
+
+        static int Num(string v)
+        {
+            int n = 0;
+            var parts = (v ?? "").Trim().TrimStart('v', 'V').Split('.');
+            for (int i = 0; i < parts.Length && i < 2; i++)
+            {
+                int x;
+                if (int.TryParse(parts[i], out x)) n = n * 100 + x;
+            }
+            return n;
+        }
+
+        public static bool IsNewer { get { return Num(LatestTag) > Num(Program.Version); } }
+
+        public static string Download(out long size)
+        {
+            size = 0;
+            if (string.IsNullOrEmpty(DownloadUrl)) { Error = "no exe asset"; return null; }
+            try
+            {
+                Tls();
+                string dest = Path.Combine(Path.GetTempPath(), "FoxColor-new.exe");
+                if (File.Exists(dest)) File.Delete(dest);
+                using (var wc = new WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "FoxColor/" + Program.Version);
+                    wc.DownloadFile(DownloadUrl, dest);
+                }
+                size = new FileInfo(dest).Length;
+                if (size < 100000) { Error = "download too small: " + size; return null; }
+                return dest;
+            }
+            catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return null; }
+        }
+
+        // 由 cmd 等 FoxColor 退出后替换 exe 并重启
+        public static bool ApplyAndRestart(string newExe, out string err)
+        {
+            err = "";
+            try
+            {
+                string exe = Paths.ExePath();
+                string name = Path.GetFileName(exe);
+                string bat = Path.Combine(Path.GetTempPath(), "foxcolor-update.cmd");
+                var sb = new StringBuilder();
+                sb.AppendLine("@echo off");
+                sb.AppendLine("timeout /t 2 /nobreak >nul");
+                sb.AppendLine(":wait");
+                sb.AppendLine("tasklist /FI \"IMAGENAME eq " + name + "\" 2>nul | find /I \"" + name + "\" >nul");
+                sb.AppendLine("if not errorlevel 1 (");
+                sb.AppendLine("  timeout /t 1 /nobreak >nul");
+                sb.AppendLine("  goto wait");
+                sb.AppendLine(")");
+                sb.AppendLine("copy /Y \"" + newExe + "\" \"" + exe + "\" >nul");
+                sb.AppendLine("start \"\" \"" + exe + "\"");
+                sb.AppendLine("del \"%~f0\"");
+                File.WriteAllText(bat, sb.ToString(), Encoding.Default);
+                var psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.WorkingDirectory = Path.GetTempPath();
+                Process.Start(psi);
+                return true;
+            }
+            catch (Exception ex) { err = ex.GetType().Name + ": " + ex.Message; return false; }
+        }
+    }
+
     static class Diag
     {
         public static void Run()
@@ -4560,6 +4926,11 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
 
 
 
