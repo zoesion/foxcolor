@@ -1,6 +1,6 @@
-# Multi-monitor roadmap
+﻿# Multi-monitor roadmap
 
-Status: **planned**, not implemented yet. V3.01 manages the primary display only.
+Status: **deferred** (2026-12-05). Evaluated and postponed: simultaneous dual-screen use is not a strong need and the trial-and-error cost is high. Kept for future reference. V3.01 manages the primary display only.
 
 ## Goal
 
@@ -66,3 +66,4 @@ Cases:
 - TV picture processing can mask or distort the clamp.
 - OLED ABL shifts white point/luminance during comparison.
 - ICC association on TVs may stack with the TV's own colour management.
+
