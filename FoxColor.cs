@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.02";   // 每次发版 +0.01
+        public const string Version = "3.03";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -2427,6 +2427,24 @@ namespace FoxColor
             return _logo;
         }
 
+        static Image _word;
+        static bool _wordTried;
+
+        static Image Word()
+        {
+            if (!_wordTried)
+            {
+                _wordTried = true;
+                try
+                {
+                    using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("foxword.png"))
+                        if (s != null) _word = Image.FromStream(s);
+                }
+                catch { }
+            }
+            return _word;
+        }
+
         public WordmarkControl()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
@@ -2450,7 +2468,16 @@ namespace FoxColor
                 float iconH = Height - pad * 2f;
                 float iconW = iconH * logo.Width / (float)logo.Height;
                 g.DrawImage(logo, new RectangleF(0f, pad, iconW, iconH));
-                textX = iconW + Height * 0.14f;
+                textX = iconW + Height * 0.06f;
+            }
+
+            var word = Word();
+            if (word != null)
+            {
+                float wh = Height * 0.86f;
+                float ww = wh * word.Width / (float)word.Height;
+                g.DrawImage(word, new RectangleF(textX, (Height - wh) / 2f, ww, wh));
+                return;
             }
 
             float em = Height * 0.68f;
@@ -4543,6 +4570,9 @@ namespace FoxColor
         }
     }
 }
+
+
+
 
 
 

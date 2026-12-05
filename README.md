@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.02-green)
+![Version](https://img.shields.io/badge/version-3.03-green)
 
 ## 为什么做这个
 
@@ -174,6 +174,7 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+
 
 
 
