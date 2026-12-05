@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.03-green)
+![Version](https://img.shields.io/badge/version-3.04-green)
 
 ## Why
 
@@ -161,6 +161,7 @@ Or run `build.ps1`.
 ## License
 
 MIT (see LICENSE). No msovideo_srgb code is included or required; the external engine is only invoked as an optional compatibility path.
+
 
 
 
