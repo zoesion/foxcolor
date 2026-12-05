@@ -6,14 +6,15 @@ if (-not (Test-Path $csc)) { throw "找不到 csc.exe: $csc" }
 
 $src = Join-Path $PSScriptRoot "FoxColor.cs"
 $manifest = Join-Path $PSScriptRoot "app.manifest"
-$icon = Join-Path $PSScriptRoot "foxcolor.ico"
+$icon = Join-Path $PSScriptRoot "foxcolor.ico"`r`n$logo = Join-Path $PSScriptRoot "assets\foxlogo.png"
 $out = Join-Path $PSScriptRoot "FoxColor.exe"
 
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ `
-    "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$icon,foxcolor.ico" `
+    "/win32manifest:$manifest" "/win32icon:$icon" "/resource:$icon,foxcolor.ico" "/resource:$logo,foxlogo.png" `
     "/out:$out" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     $src
 if ($LASTEXITCODE -ne 0) { throw "编译失败，exit=$LASTEXITCODE" }
 
 Write-Host ("OK: " + $out + "  " + (Get-Item $out).Length + " bytes")
+

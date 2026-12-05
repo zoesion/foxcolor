@@ -19,7 +19,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.01";   // 每次发版 +0.01
+        public const string Version = "3.02";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -2316,6 +2316,7 @@ namespace FoxColor
         static PanelInfo _panel;
         static readonly Dictionary<int, byte[]> _profiles = new Dictionary<int, byte[]>();
         static readonly HashSet<int> _installed = new HashSet<int>();
+        static readonly object _fileLock = new object();
 
         static PanelInfo Panel()
         {
@@ -2351,14 +2352,26 @@ namespace FoxColor
 
         static void Install(int target)
         {
-            byte[] bytes = ProfileBytes(target);
-            string name = ProfileName(target);
-            string dest = Path.Combine(Icc.ProfileDir, name);
-            if (_installed.Contains(target) && File.Exists(dest) && new FileInfo(dest).Length == bytes.Length) return;
-            File.WriteAllBytes(dest, bytes);
-            try { UninstallColorProfileW(IntPtr.Zero, dest, false); } catch { }
-            try { InstallColorProfileW(IntPtr.Zero, dest); } catch { }
-            _installed.Add(target);
+            lock (_fileLock)
+            {
+                byte[] bytes = ProfileBytes(target);
+                string name = ProfileName(target);
+                string dest = Path.Combine(Icc.ProfileDir, name);
+                if (_installed.Contains(target) && File.Exists(dest) && new FileInfo(dest).Length == bytes.Length) return;
+                string temp = Path.Combine(Path.GetTempPath(), name);
+                try
+                {
+                    File.WriteAllBytes(temp, bytes);
+                    try { UninstallColorProfileW(IntPtr.Zero, name, false); } catch { }
+                    try { InstallColorProfileW(IntPtr.Zero, temp); } catch { }
+                    try { if (!File.Exists(dest) || new FileInfo(dest).Length != bytes.Length) File.Copy(temp, dest, true); } catch { }
+                }
+                finally
+                {
+                    try { File.Delete(temp); } catch { }
+                }
+                _installed.Add(target);
+            }
         }
 
         // 启动时在后台把三个 profile 都建好、装好，切换时只做关联
@@ -2393,6 +2406,104 @@ namespace FoxColor
             return Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out detail);
         }
     }
+    // ---------------- 渐变字标 ----------------
+    class WordmarkControl : Control
+    {
+        static Image _logo;
+        static bool _logoTried;
+
+        static Image Logo()
+        {
+            if (!_logoTried)
+            {
+                _logoTried = true;
+                try
+                {
+                    using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("foxlogo.png"))
+                        if (s != null) _logo = Image.FromStream(s);
+                }
+                catch { }
+            }
+            return _logo;
+        }
+
+        public WordmarkControl()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+
+            float pad = Height * 0.03f;
+            float textX = 0f;
+            var logo = Logo();
+            if (logo != null)
+            {
+                float iconH = Height - pad * 2f;
+                float iconW = iconH * logo.Width / (float)logo.Height;
+                g.DrawImage(logo, new RectangleF(0f, pad, iconW, iconH));
+                textX = iconW + Height * 0.14f;
+            }
+
+            float em = Height * 0.68f;
+            if (em < 10f) em = 10f;
+
+            FontFamily fam;
+            FontStyle style;
+            try { fam = new FontFamily("Segoe UI Black"); style = FontStyle.Regular; }
+            catch { fam = new FontFamily("Segoe UI"); style = FontStyle.Bold; }
+
+            using (fam)
+            using (var path = new GraphicsPath())
+            {
+                path.AddString("FoxColor", fam, (int)style, em, PointF.Empty, StringFormat.GenericTypographic);
+                var b = path.GetBounds();
+                using (var m = new Matrix())
+                {
+                    m.Translate(textX - b.X, (Height - b.Height) / 2f - b.Y);
+                    path.Transform(m);
+                }
+
+                using (var shadow = new SolidBrush(Color.FromArgb(38, 0, 0, 0)))
+                using (var sp = (GraphicsPath)path.Clone())
+                {
+                    using (var m2 = new Matrix()) { m2.Translate(1.6f, 1.8f); sp.Transform(m2); }
+                    g.FillPath(shadow, sp);
+                }
+
+                var r = path.GetBounds();
+                using (var brush = new LinearGradientBrush(
+                    new RectangleF(r.X, r.Y, Math.Max(1f, r.Width), Math.Max(1f, r.Height)),
+                    Color.FromArgb(255, 255, 122, 24), Color.FromArgb(255, 108, 60, 233), 0f))
+                {
+                    brush.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[]
+                        {
+                            Color.FromArgb(255, 255, 122, 24),
+                            Color.FromArgb(255, 255, 61, 110),
+                            Color.FromArgb(255, 216, 54, 200),
+                            Color.FromArgb(255, 108, 60, 233)
+                        },
+                        Positions = new[] { 0f, 0.34f, 0.68f, 1f }
+                    };
+                    g.FillPath(brush, path);
+                }
+
+                using (var pen = new Pen(Color.FromArgb(26, 255, 255, 255), 1f))
+                    g.DrawPath(pen, path);
+            }
+        }
+    }
+
     // ---------------- 面板磁贴（悬停动画 + 选中态） ----------------
 
     class TileControl : Control
@@ -2975,11 +3086,9 @@ namespace FoxColor
             mHelp.DropDownItems.Add(mAbout);
             menu.Items.Add(mHelp);
 
-            // ---- 标题 ----
-            var title = new Label();
-            title.Text = "FoxColor";
-            title.Font = new Font(f.Font.FontFamily, 16F, FontStyle.Bold);
-            title.SetBounds(S(20), S(6), S(260), S(34));
+            // ---- 标题（渐变字标）----
+            var title = new WordmarkControl();
+            title.SetBounds(S(18), S(2), S(360), S(42));
             body.Controls.Add(title);
 
             var ver = new Label();
@@ -4434,6 +4543,10 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
 
 
 
