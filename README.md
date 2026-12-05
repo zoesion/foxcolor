@@ -2,7 +2,7 @@
 
 **给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，9 档色彩模式一键切，每档独立调亮度 / 对比 / 伽马 / RGB / 色温；**内置 FoxClamp 真色域钳制**（sRGB / Display P3 / AdobeRGB），不再依赖第三方工具。
 
-[下载](../../releases) · [截图](#截图) · [和类似工具的区别](#和类似工具的区别) · [English](#english)
+[下载](../../releases) · [截图](#截图) · [和类似工具的区别](#和类似工具的区别) · [English](README.en.md)
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
@@ -95,6 +95,8 @@ v3.0 起不再需要安装 msovideo_srgb：
 
 滑块的值就是实际参数：亮度/对比 50–150，伽马 70–130，RGB 80–120，色温 4000–10000K。
 
+不确定用哪个模式/色域？看 [docs/modes-guide.md](docs/modes-guide.md)。
+
 ## LUT 和色域是两回事
 
 - **LUT（gamma ramp）**：改伽马、色温、亮度、对比、单通道增益 —— 面板调色用的就是它。
@@ -171,6 +173,7 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+
 
 
 
