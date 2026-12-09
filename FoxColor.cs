@@ -4915,6 +4915,43 @@ namespace FoxColor
 
         public static bool IsNewer { get { return Num(LatestTag) > Num(Program.Version); } }
 
+        static string WebErr(Exception ex)
+        {
+            var we = ex as WebException;
+            if (we != null)
+            {
+                var hr = we.Response as HttpWebResponse;
+                if (hr != null) return we.Status + " HTTP " + (int)hr.StatusCode + " " + hr.StatusDescription;
+                return we.Status + ": " + we.Message;
+            }
+            return ex.GetType().Name + ": " + ex.Message;
+        }
+
+        static void FetchTo(string url, string dest)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "FoxColor/" + Program.Version;
+            req.AllowAutoRedirect = true;
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 30000;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var st = resp.GetResponseStream())
+            using (var fs = File.Create(dest))
+                st.CopyTo(fs);
+        }
+
+        static string FetchText(string url)
+        {
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "FoxColor/" + Program.Version;
+            req.AllowAutoRedirect = true;
+            req.Timeout = 15000;
+            req.ReadWriteTimeout = 15000;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                return sr.ReadToEnd();
+        }
+
         public static string Download(out long size)
         {
             size = 0;
@@ -4922,13 +4959,9 @@ namespace FoxColor
             try
             {
                 Tls();
-                string dest = Path.Combine(Path.GetTempPath(), "FoxColor-new.exe");
+                string dest = Path.Combine(Path.GetDirectoryName(Paths.ExePath()), "FoxColor-update.exe");
                 if (File.Exists(dest)) File.Delete(dest);
-                using (var wc = new WebClient())
-                {
-                    wc.Headers.Add("User-Agent", "FoxColor/" + Program.Version);
-                    wc.DownloadFile(DownloadUrl, dest);
-                }
+                FetchTo(DownloadUrl, dest);
                 size = new FileInfo(dest).Length;
                 if (size < 100000) { Error = "download too small: " + size; return null; }
                 string verr;
@@ -4940,7 +4973,7 @@ namespace FoxColor
                 }
                 return dest;
             }
-            catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return null; }
+            catch (Exception ex) { Error = WebErr(ex); return null; }
         }
 
         public static string ShaUrl = "";
@@ -4965,12 +4998,7 @@ namespace FoxColor
             try
             {
                 Tls();
-                string txt;
-                using (var wc = new WebClient())
-                {
-                    wc.Headers.Add("User-Agent", "FoxColor/" + Program.Version);
-                    txt = wc.DownloadString(ShaUrl);
-                }
+                string txt = FetchText(ShaUrl);
                 var m = Regex.Match(txt ?? "", "\\b([0-9a-fA-F]{64})\\b");
                 if (!m.Success) { err = "no hash in sidecar"; return false; }
                 string want = m.Groups[1].Value.ToLowerInvariant();
@@ -4982,7 +5010,7 @@ namespace FoxColor
             {
                 var hr = we.Response as HttpWebResponse;
                 if (hr != null && hr.StatusCode == HttpStatusCode.NotFound) return true; // 旧版本没有 sidecar
-                err = we.Message;
+                err = WebErr(we);
                 return false;
             }
             catch (Exception ex) { err = ex.Message; return false; }
@@ -5015,7 +5043,8 @@ namespace FoxColor
             {
                 string exe = Paths.ExePath();
                 string name = Path.GetFileName(exe);
-                string bat = Path.Combine(Path.GetTempPath(), "foxcolor-update.cmd");
+                string exeDir = Path.GetDirectoryName(Paths.ExePath());
+                string bat = Path.Combine(exeDir, "foxcolor-update.cmd");
                 var sb = new StringBuilder();
                 sb.AppendLine("@echo off");
                 sb.AppendLine("timeout /t 2 /nobreak >nul");
@@ -5031,6 +5060,7 @@ namespace FoxColor
                 sb.AppendLine(") else (");
                 sb.AppendLine("  start \"\" \"" + exe + "\"");
                 sb.AppendLine(")");
+                sb.AppendLine("del \"" + newExe + "\" >nul");
                 sb.AppendLine("del \"%~f0\"");
                 File.WriteAllText(bat, sb.ToString(), Encoding.Default);
                 var psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"");
@@ -5136,6 +5166,10 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
 
 
 
