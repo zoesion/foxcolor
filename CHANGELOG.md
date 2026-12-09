@@ -2,6 +2,11 @@
 
 版本规则：每次发版 **+0.01**（2.10 → 2.11 → 2.12 …）。
 
+## 3.10 — 2026-12-10
+
+- HDR 检测：用 DisplayConfigGetDeviceInfo 查询内屏 HDR 状态；HDR 开启时底部提示「LUT 不生效，请关闭 HDR 再调色」，避免误以为模式失效
+- 诊断信息新增 hdr: on/off；新增 --panel-shot-hdr 调试命令
+- 更新包继续附 SHA-256 校验
 ## 3.09 — 2026-12-09
 
 - 更新下载校验：发布附 FoxColor.exe.sha256，下载后比对 SHA-256，不匹配直接拒绝（旧版本无 sidecar 时放行）
@@ -200,6 +205,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

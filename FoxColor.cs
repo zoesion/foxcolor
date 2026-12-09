@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.09";   // 每次发版 +0.01
+        public const string Version = "3.10";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -178,6 +178,16 @@ namespace FoxColor
                 var probe = new TrayApp(false, true);
                 probe.SetUpdateTagForTest("9.99");
                 Finish(probe.PanelShot(shotUpd));
+                probe.ShutdownForTest();
+                return;
+            }
+
+            string shotHdr = ArgValue(args, "--panel-shot-hdr");
+            if (shotHdr != null)
+            {
+                var probe = new TrayApp(false, true);
+                probe.SetHdrTest();
+                Finish(probe.PanelShot(shotHdr));
                 probe.ShutdownForTest();
                 return;
             }
@@ -3769,6 +3779,15 @@ namespace FoxColor
         void UpdateHint()
         {
             if (_hintLabel == null) return;
+            if (Hdr.IsEnabled())
+            {
+                _hintLabel.ForeColor = Color.FromArgb(180, 83, 9);
+                _hintLabel.Text = Lang.T(
+                    "HDR 已开启：LUT 不生效，请关闭 HDR 再调色",
+                    "HDR is on: LUT ignored - turn HDR off to tune.");
+                return;
+            }
+            _hintLabel.ForeColor = Color.Gray;
             if (_mode == "native")
             {
                 _hintLabel.Text = Lang.T(
@@ -4250,6 +4269,11 @@ namespace FoxColor
             _updateTag = tag;
         }
 
+        public void SetHdrTest()
+        {
+            Hdr.ForceOn = true;
+        }
+
         void CheckUpdateUI(bool manual)
         {
             ThreadPool.QueueUserWorkItem(delegate
@@ -4609,6 +4633,7 @@ namespace FoxColor
         {
             Log.Write("display", "settings changed");
             _pending = "显示设置变化";
+            UpdateHint();
         }
 
         public string SupportShot(string path)
@@ -5075,6 +5100,103 @@ namespace FoxColor
         }
     }
 
+    static class Hdr
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct LUID { public uint LowPart; public int HighPart; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RATIONAL { public uint Numerator; public uint Denominator; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PATH_SOURCE_INFO { public LUID adapterId; public uint id; public uint modeInfoIdx; public uint statusFlags; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PATH_TARGET_INFO
+        {
+            public LUID adapterId;
+            public uint id;
+            public uint modeInfoIdx;
+            public uint outputTechnology;
+            public uint rotation;
+            public uint scaling;
+            public RATIONAL refreshRate;
+            public uint scanLineOrdering;
+            [MarshalAs(UnmanagedType.Bool)] public bool targetAvailable;
+            public uint statusFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PATH_INFO { public PATH_SOURCE_INFO sourceInfo; public PATH_TARGET_INFO targetInfo; public uint flags; }
+
+        [StructLayout(LayoutKind.Sequential, Size = 48)]
+        struct MODE_UNION { }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MODE_INFO { public uint infoType; public uint id; public LUID adapterId; public MODE_UNION mode; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct DEVICE_INFO_HEADER { public uint type; public uint size; public LUID adapterId; public uint id; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ADVANCED_COLOR_INFO
+        {
+            public DEVICE_INFO_HEADER header;
+            public uint value;
+            public uint colorEncoding;
+            public uint bitsPerColorChannel;
+        }
+
+        [DllImport("user32.dll")]
+        static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPath, out uint numMode);
+        [DllImport("user32.dll")]
+        static extern int QueryDisplayConfig(uint flags, ref uint numPath, [Out] PATH_INFO[] paths,
+            ref uint numMode, [Out] MODE_INFO[] modes, IntPtr topologyId);
+        [DllImport("user32.dll")]
+        static extern int DisplayConfigGetDeviceInfo(ref ADVANCED_COLOR_INFO info);
+
+        const uint QDC_ONLY_ACTIVE_PATHS = 2;
+        const uint INFO_GET_ADVANCED_COLOR_INFO = 9;
+        const uint OUTPUT_TECH_INTERNAL = 0x80000000;
+
+        static bool _cached;
+        static DateTime _at = DateTime.MinValue;
+
+        public static bool ForceOn;
+
+        public static bool IsEnabled()
+        {
+            if (ForceOn) return true;
+            if ((DateTime.Now - _at).TotalSeconds < 5) return _cached;
+            _at = DateTime.Now;
+            try { _cached = Query(); } catch { _cached = false; }
+            return _cached;
+        }
+
+        static bool Query()
+        {
+            uint np, nm;
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out np, out nm) != 0) return false;
+            if (np == 0) return false;
+            var paths = new PATH_INFO[np];
+            var modes = new MODE_INFO[nm];
+            if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero) != 0) return false;
+            if (np == 0) return false;
+
+            int pick = 0;
+            for (int i = 0; i < np; i++)
+                if (paths[i].targetInfo.outputTechnology == OUTPUT_TECH_INTERNAL) { pick = i; break; }
+
+            var info = new ADVANCED_COLOR_INFO();
+            info.header.type = INFO_GET_ADVANCED_COLOR_INFO;
+            info.header.size = (uint)Marshal.SizeOf(typeof(ADVANCED_COLOR_INFO));
+            info.header.adapterId = paths[pick].targetInfo.adapterId;
+            info.header.id = paths[pick].targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(ref info) != 0) return false;
+            return (info.value & 2u) != 0;   // bit1 = advancedColorEnabled
+        }
+    }
+
     static class Diag
     {
         public static void Run()
@@ -5103,6 +5225,7 @@ namespace FoxColor
 
             Icc.InitDevice();
             sb.AppendLine("device: " + Icc.Device);
+            sb.AppendLine("hdr: " + (Hdr.IsEnabled() ? "on" : "off"));
             sb.AppendLine("icc: " + Icc.Current());
             sb.AppendLine("icc-inst: " + Icc.DebugInfo());
             var profs = Icc.List();
@@ -5167,6 +5290,8 @@ namespace FoxColor
         }
     }
 }
+
+
 
 
 
