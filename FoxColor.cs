@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.08";   // 每次发版 +0.01
+        public const string Version = "3.09";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -197,6 +197,28 @@ namespace FoxColor
                 Finish(ok
                     ? "update current=" + Program.Version + " latest=" + Update.LatestTag + " newer=" + Update.IsNewer + " url=" + Update.DownloadUrl
                     : "update FAIL " + Update.Error);
+                return;
+            }
+
+            if (Has(args, "--update-test"))
+            {
+                bool ok = Update.Check();
+                if (!ok) { Finish("update-test FAIL " + Update.Error); return; }
+                var usb = new StringBuilder();
+                usb.Append("latest=" + Update.LatestTag + " newer=" + Update.IsNewer + " sha=" + Update.ShaUrl);
+                if (Update.IsNewer)
+                {
+                    long usz;
+                    string uf = Update.Download(out usz);
+                    usb.Append(uf == null ? " download=FAIL " + Update.Error : " download=" + usz + "B verified");
+                }
+                Finish("update-test " + usb.ToString());
+                return;
+            }
+
+            if (Has(args, "--update-writable"))
+            {
+                Finish("writable=" + Update.CanWriteExeDir() + " dir=" + Path.GetDirectoryName(Paths.ExePath()));
                 return;
             }
 
@@ -4275,6 +4297,16 @@ namespace FoxColor
                         return;
                     }
                     string err;
+                    if (!Update.CanWriteExeDir())
+                    {
+                        Update.OpenDownloadPage();
+                        MessageBox.Show(
+                            Lang.T("FoxColor 所在目录不可写（可能需要管理员权限）。\n\n已打开下载页，请手动下载并替换 exe。",
+                                "The FoxColor folder is not writable (admin rights may be required).\n\nThe download page has been opened; please replace the exe manually."),
+                            Lang.T("检查更新", "Check for updates"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
                     if (!Update.ApplyAndRestart(file, out err))
                     {
                         MessageBox.Show(
@@ -4863,6 +4895,7 @@ namespace FoxColor
 
                 if (LatestTag == "") { Error = "no latest tag"; return false; }
                 DownloadUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe";
+                ShaUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe.sha256";
                 return true;
             }
             catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return false; }
@@ -4898,9 +4931,80 @@ namespace FoxColor
                 }
                 size = new FileInfo(dest).Length;
                 if (size < 100000) { Error = "download too small: " + size; return null; }
+                string verr;
+                if (!VerifySha(dest, out verr))
+                {
+                    Error = "hash check failed: " + verr;
+                    try { File.Delete(dest); } catch { }
+                    return null;
+                }
                 return dest;
             }
             catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return null; }
+        }
+
+        public static string ShaUrl = "";
+
+        static string Sha256(string path)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var fs = File.OpenRead(path))
+            {
+                byte[] h = sha.ComputeHash(fs);
+                var sb = new StringBuilder();
+                for (int i = 0; i < h.Length; i++) sb.Append(h[i].ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        // 校验下载的 exe：优先读 release 里的 FoxColor.exe.sha256；没有 sidecar 时放行（旧版本）
+        public static bool VerifySha(string file, out string err)
+        {
+            err = "";
+            if (string.IsNullOrEmpty(ShaUrl)) return true;
+            try
+            {
+                Tls();
+                string txt;
+                using (var wc = new WebClient())
+                {
+                    wc.Headers.Add("User-Agent", "FoxColor/" + Program.Version);
+                    txt = wc.DownloadString(ShaUrl);
+                }
+                var m = Regex.Match(txt ?? "", "\\b([0-9a-fA-F]{64})\\b");
+                if (!m.Success) { err = "no hash in sidecar"; return false; }
+                string want = m.Groups[1].Value.ToLowerInvariant();
+                string got = Sha256(file);
+                if (got != want) { err = "mismatch (got " + got.Substring(0, 12) + "..., want " + want.Substring(0, 12) + "...)"; return false; }
+                return true;
+            }
+            catch (WebException we)
+            {
+                var hr = we.Response as HttpWebResponse;
+                if (hr != null && hr.StatusCode == HttpStatusCode.NotFound) return true; // 旧版本没有 sidecar
+                err = we.Message;
+                return false;
+            }
+            catch (Exception ex) { err = ex.Message; return false; }
+        }
+
+        public static bool CanWriteExeDir()
+        {
+            try
+            {
+                string exe = Paths.ExePath();
+                string dir = Path.GetDirectoryName(exe);
+                string probe = Path.Combine(dir, ".foxcolor-write-test.tmp");
+                File.WriteAllText(probe, "x");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        public static void OpenDownloadPage()
+        {
+            try { Process.Start("https://github.com/zoesion/foxcolor/releases/latest"); } catch { }
         }
 
         // 由 cmd 等 FoxColor 退出后替换 exe 并重启
@@ -4922,7 +5026,11 @@ namespace FoxColor
                 sb.AppendLine("  goto wait");
                 sb.AppendLine(")");
                 sb.AppendLine("copy /Y \"" + newExe + "\" \"" + exe + "\" >nul");
-                sb.AppendLine("start \"\" \"" + exe + "\"");
+                sb.AppendLine("if errorlevel 1 (");
+                sb.AppendLine("  start \"\" \"https://github.com/zoesion/foxcolor/releases/latest\"");
+                sb.AppendLine(") else (");
+                sb.AppendLine("  start \"\" \"" + exe + "\"");
+                sb.AppendLine(")");
                 sb.AppendLine("del \"%~f0\"");
                 File.WriteAllText(bat, sb.ToString(), Encoding.Default);
                 var psi = new ProcessStartInfo("cmd.exe", "/c \"" + bat + "\"");
@@ -5028,6 +5136,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 

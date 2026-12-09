@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.08-green)
+![Version](https://img.shields.io/badge/version-3.09-green)
 
 ## Why
 
@@ -63,7 +63,7 @@ Settings → **Clamp engine**:
 - **Tray resident**: double-click opens the panel, right-click switches modes; optional autostart
 - **Auto re-apply** after sleep, unlock, display changes and driver reloads
 - **Mode guide** inside the app (Settings → Mode guide)
-- **Auto-update**: Help → Check for updates; silent daily check, shown as an amber pill at the top-right (no popup); click it to download and restart
+- **Auto-update**: Help → Check for updates; silent daily check, shown as an amber pill at the top-right (no popup); click it to download and restart. Downloads are SHA-256 verified; if the folder is read-only, the download page opens instead
 - **Support the developer**: built-in reward page, completely optional
 - Chinese and English UI (`--lang en`)
 - Single file, portable, no admin rights
@@ -164,6 +164,8 @@ Or run `build.ps1`.
 ## License
 
 MIT (see LICENSE). No msovideo_srgb code is included or required; the external engine is only invoked as an optional compatibility path.
+
+
 
 
 
