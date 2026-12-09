@@ -8,6 +8,7 @@
 - 目录不可写回退：更新前检测 exe 目录写权限，不可写则打开 GitHub 下载页并提示手动替换；cmd 替换失败也会打开下载页
 - exe 文件属性补齐：产品名 FoxColor、版本 3.9.0.0、公司 zoesion、版权 MIT
 - 更新包下载改到 exe 同目录（FoxColor-update.exe），避免系统禁止写 Temp/LocalAppData 时更新失败；更新脚本也放在同目录
+- 更新 URL 加时间戳参数，避免 CDN 缓存旧包
 - 新增 --update-test / --update-writable 调试命令
 ## 3.08 — 2026-12-06
 
@@ -199,6 +200,7 @@
 - msovideo_srgb 检测/启动/停止/随 FoxColor 启动（MHC2 钳制）
 - 新增电影、办公两档模式（共 8 档）
 - 钳制正确性验证：与 MSI `TrueColor_sRGB_6500.icm` 对比，原色一致、TRC 差 0.001%、白点 Δxy 0.0003
+
 
 
 

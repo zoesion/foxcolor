@@ -1,4 +1,4 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -4894,8 +4894,9 @@ namespace FoxColor
                 }
 
                 if (LatestTag == "") { Error = "no latest tag"; return false; }
-                DownloadUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe";
-                ShaUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe.sha256";
+                string cb = "?t=" + DateTime.UtcNow.Ticks;
+                DownloadUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe" + cb;
+                ShaUrl = "https://github.com/zoesion/foxcolor/releases/download/v" + LatestTag + "/FoxColor.exe.sha256" + cb;
                 return true;
             }
             catch (Exception ex) { Error = ex.GetType().Name + ": " + ex.Message; return false; }
@@ -5166,6 +5167,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
