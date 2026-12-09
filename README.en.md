@@ -1,12 +1,14 @@
-﻿# FoxColor
+# FoxColor
 
-**A True Color replacement for Windows laptops.** One portable exe, nine color modes with per-mode brightness / contrast / gamma / RGB / temperature, plus a built-in FoxClamp gamut clamp (sRGB / Display P3 / AdobeRGB) that generates ICC profiles from EDID — no third-party tool required.
+**A portable True Color replacement for Windows laptops** — an **MSI True Color alternative** that keeps working when the vendor app is broken or missing. One exe, nine color modes with per-mode brightness / contrast / gamma / RGB / temperature, plus a built-in **FoxClamp** gamut clamp (sRGB / Display P3 / AdobeRGB) that generates ICC profiles with MHC2 tags from the panel's EDID — no third-party tool required.
 
 [Download](../../releases) · [Screenshots](#screenshots) · [中文](../README.md)
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
 ![Version](https://img.shields.io/badge/version-3.11-green)
+
+Keywords: MSI True Color replacement, True Color alternative, color management, ICC profile, gamma ramp, gamut clamp, sRGB, Display P3, AdobeRGB, color temperature, laptop display, Windows 11, portable, tray app, HDR.
 
 ## Why
 

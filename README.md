@@ -1,4 +1,4 @@
-﻿# FoxColor
+# FoxColor
 
 **给 Windows 笔记本的 True Color 替代品**：绿色单文件、免安装，9 档色彩模式一键切，每档独立调亮度 / 对比 / 伽马 / RGB / 色温；**内置 FoxClamp 真色域钳制**（sRGB / Display P3 / AdobeRGB），不再依赖第三方工具。
 
@@ -7,6 +7,19 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
 ![Version](https://img.shields.io/badge/version-3.11-green)
+
+## English
+
+**FoxColor** is a portable **True Color alternative for Windows laptops** — an **MSI True Color replacement** that keeps working when the vendor app is broken or missing.
+
+- **9 color modes** with per-mode brightness, contrast, gamma, RGB gains and color temperature
+- **Built-in FoxClamp gamut clamp** (sRGB / Display P3 / AdobeRGB) via ICC profiles with MHC2 tags generated from the panel's EDID — no msovideo_srgb required
+- **Gamma ramp / LUT** control, HDR detection, auto-update, global hotkeys, tray resident
+- **Single-file exe, no install, no admin rights**; Chinese and English UI; MIT licensed
+
+Keywords: MSI True Color alternative, True Color replacement, color management, ICC profile, gamma ramp, gamut clamp, sRGB, Display P3, AdobeRGB, color temperature, laptop display, Windows 11, portable, tray app.
+
+[Full English README →](README.en.md)
 
 ## 为什么做这个
 
