@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.10-green)
+![Version](https://img.shields.io/badge/version-3.11-green)
 
 ## 为什么做这个
 
@@ -63,6 +63,9 @@ v3.0 起不再需要安装 msovideo_srgb：
 - **托盘常驻**：双击开面板，右键切模式；开机自启
 - **自动重挂**：睡眠唤醒、解锁、显示设置变化、驱动重载后自动重新应用 LUT
 - **设置 → 模式说明**：应用内列出 9 档参数和对应的 True Color 模式
+- **更新体验**：下载进度/取消、跳过此版本、记得窗口位置
+- **全局快捷键**：Ctrl+Alt+1..9 直接切 9 个模式（设置里可关）
+- **钳制兜底**：内置 FoxClamp 失败时自动回退 msovideo，并托盘提示
 - **HDR 检测**：HDR 开启时底部橙色提示 LUT 不生效，避免以为模式坏了
 - **自动更新**：帮助 → 检查更新；启动时每天静默检查，发现新版本只在右上角显示琥珀色圆角标签（不弹窗），点它即可下载替换并重启；下载后校验 SHA-256，目录不可写时自动打开下载页
 - **支持开发者**：内置赞赏码页面，完全自愿，不影响功能
@@ -178,6 +181,8 @@ A portable True Color alternative for Windows laptops: 9 color modes with per-mo
 - Chinese + English UI, MIT licensed
 
 Download `FoxColor.exe` from Releases and run it.
+
+
 
 
 

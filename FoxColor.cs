@@ -1,4 +1,4 @@
-// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.10";   // 每次发版 +0.01
+        public const string Version = "3.11";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1694,6 +1694,24 @@ namespace FoxColor
             set { var m = Read(); m["update_last"] = value ?? ""; Write(m); }
         }
 
+        public static string UpdateSkip
+        {
+            get { string v; return Read().TryGetValue("update_skip", out v) ? v : ""; }
+            set { var m = Read(); m["update_skip"] = value ?? ""; Write(m); }
+        }
+
+        public static string WindowPos
+        {
+            get { string v; return Read().TryGetValue("window_pos", out v) ? v : ""; }
+            set { var m = Read(); m["window_pos"] = value ?? ""; Write(m); }
+        }
+
+        public static bool Hotkeys
+        {
+            get { string v; return !Read().TryGetValue("hotkeys", out v) || v != "0"; }
+            set { var m = Read(); m["hotkeys"] = value ? "1" : "0"; Write(m); }
+        }
+
         public static string ClampPreset
         {
             get { string v; return Read().TryGetValue("clamp_preset", out v) ? v : ""; }
@@ -2480,6 +2498,51 @@ namespace FoxColor
             return Icc.SetDefaultProfile("sRGB Color Space Profile.icm", out detail);
         }
     }
+    // ---------------- 全局快捷键 ----------------
+    class HotkeyWindow : NativeWindow, IDisposable
+    {
+        public const int WM_HOTKEY = 0x0312;
+        const uint MOD_ALT = 1, MOD_CONTROL = 2;
+
+        [DllImport("user32.dll")]
+        static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+        [DllImport("user32.dll")]
+        static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        public Action<int> OnHotkey;
+
+        public HotkeyWindow()
+        {
+            CreateHandle(new CreateParams());
+        }
+
+        public bool Register(int index, Keys key)
+        {
+            return RegisterHotKey(Handle, 1000 + index, MOD_CONTROL | MOD_ALT, (uint)key);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_HOTKEY)
+            {
+                int idx = m.WParam.ToInt32() - 1000;
+                if (OnHotkey != null) OnHotkey(idx);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                for (int i = 0; i < 12; i++) UnregisterHotKey(Handle, 1000 + i);
+                DestroyHandle();
+            }
+            catch { }
+        }
+    }
+
     // ---------------- 更新提示（圆角标签） ----------------
     class UpdateBadgeControl : Control
     {
@@ -2780,6 +2843,7 @@ namespace FoxColor
         string _lastAction = "启动";
         Form _support;
         string _updateTag = "";
+        HotkeyWindow _hotkeys;
         UpdateBadgeControl _updateBadge;
         bool _watchdog = true;
         volatile string _pending;
@@ -2813,6 +2877,7 @@ namespace FoxColor
             _icon.Visible = true;
             _icon.DoubleClick += delegate { ShowPanel(); };
             CheckUpdateSilent();
+            SetupHotkeys();
 
             _menu = new ContextMenuStrip();
             _menu.ShowImageMargin = false;
@@ -3128,6 +3193,10 @@ namespace FoxColor
                 Autostart.Set(!Autostart.IsOn());
             };
             mSet.DropDownItems.Add(msAuto);
+            var msHot = new ToolStripMenuItem(Lang.T("全局快捷键 Ctrl+Alt+1..9", "Global hotkeys Ctrl+Alt+1..9"));
+            msHot.Checked = Config.Hotkeys;
+            msHot.Click += delegate { Config.Hotkeys = !Config.Hotkeys; SetupHotkeys(); };
+            mSet.DropDownItems.Add(msHot);
             var msLang = new ToolStripMenuItem(Lang.T("语言", "Language"));
             var msZh = new ToolStripMenuItem("中文");
             msZh.Checked = !Lang.En;
@@ -3237,6 +3306,12 @@ namespace FoxColor
                 : Lang.T("检查更新（发现 V" + _updateTag + "）", "Check for updates (V" + _updateTag + " found)"));
             mUpdate.Click += delegate { CheckUpdateUI(true); };
             mHelp.DropDownItems.Add(mUpdate);
+            if (_updateTag != "")
+            {
+                var mSkip = new ToolStripMenuItem(Lang.T("跳过此版本 V" + _updateTag, "Skip this version (V" + _updateTag + ")"));
+                mSkip.Click += delegate { Config.UpdateSkip = _updateTag; _updateTag = ""; RefreshUpdateBadge(); };
+                mHelp.DropDownItems.Add(mSkip);
+            }
             var mSupport = new ToolStripMenuItem(Lang.T("支持开发者", "Support FoxColor"));
             mSupport.Click += delegate { ShowSupport(); };
             mHelp.DropDownItems.Add(mSupport);
@@ -3372,6 +3447,7 @@ namespace FoxColor
 
             f.FormClosed += delegate
             {
+                try { Config.WindowPos = f.Location.X + "," + f.Location.Y; } catch { }
                 _panelForm = null;
                 _panelTiles = null;
                 _panelClamp = null;
@@ -3382,6 +3458,20 @@ namespace FoxColor
             };
             UpdateTiles();
             LoadAdjSliders();
+            string wp = Config.WindowPos;
+            if (!string.IsNullOrEmpty(wp))
+            {
+                var wparts = wp.Split(',');
+                int wx, wy;
+                if (wparts.Length == 2 && int.TryParse(wparts[0], out wx) && int.TryParse(wparts[1], out wy))
+                {
+                    var wr = new Rectangle(wx, wy, f.Width, f.Height);
+                    bool vis = false;
+                    foreach (Screen sc in Screen.AllScreens)
+                        if (sc.WorkingArea.IntersectsWith(wr)) { vis = true; break; }
+                    if (vis) { f.StartPosition = FormStartPosition.Manual; f.Location = new Point(wx, wy); }
+                }
+            }
             f.Show();
             f.Activate();
         }
@@ -3612,6 +3702,27 @@ namespace FoxColor
                     string det;
                     bool ok = FoxClamp.Apply(target, out det);
                     Log.Write("foxclamp", "target=" + target + " ok=" + ok + " " + det);
+                    if (!ok)
+                    {
+                        try
+                        {
+                            string tool = Clamp.FindTool();
+                            if (tool != null)
+                            {
+                                Config.Engine = "msovideo";
+                                _presetIdx = -1;
+                                PrepareTarget();
+                                EnsureClamp();
+                                Log.Write("foxclamp", "fallback to msovideo " + tool);
+                                try { _icon.ShowBalloonTip(6000, "FoxColor", Lang.T("内置钳制失败，已自动回退 msovideo", "Built-in clamp failed; switched to msovideo"), ToolTipIcon.Warning); } catch { }
+                            }
+                            else
+                            {
+                                try { _icon.ShowBalloonTip(6000, "FoxColor", Lang.T("内置钳制失败：", "Built-in clamp failed: ") + det, ToolTipIcon.Warning); } catch { }
+                            }
+                        }
+                        catch { }
+                    }
                 }
                 catch (Exception ex) { Log.Write("foxclamp", "FAIL " + ex.GetType().Name + ": " + ex.Message); }
             });
@@ -4170,6 +4281,33 @@ namespace FoxColor
             return null;
         }
 
+        void SetupHotkeys()
+        {
+            try
+            {
+                if (_hotkeys != null) { _hotkeys.Dispose(); _hotkeys = null; }
+                if (!Config.Hotkeys) return;
+                _hotkeys = new HotkeyWindow();
+                _hotkeys.OnHotkey = delegate(int idx) { ApplyHotkey(idx); };
+                int reg = 0;
+                for (int i = 0; i < 9; i++)
+                    if (_hotkeys.Register(i, (Keys)((int)Keys.D1 + i))) reg++;
+                Log.Write("hotkey", "registered " + reg + "/9");
+            }
+            catch { }
+        }
+
+        void ApplyHotkey(int idx)
+        {
+            int n = 0;
+            for (int i = 0; i < Modes.All.Length; i++)
+            {
+                if (Modes.All[i].Id == "default") continue;
+                if (n == idx) { ApplyMode(Modes.All[i].Id, "hotkey"); return; }
+                n++;
+            }
+        }
+
         void ShowSupport()
         {
             if (_support != null && !_support.IsDisposed) { _support.Activate(); return; }
@@ -4274,6 +4412,80 @@ namespace FoxColor
             Hdr.ForceOn = true;
         }
 
+        string DownloadWithProgress(out long size, out bool cancelled)
+        {
+            long gotSize = 0;
+            string gotFile = null;
+            bool cancelFlag = false;
+
+            using (var pf = new Form())
+            {
+                pf.Text = Lang.T("下载更新", "Download update");
+                pf.FormBorderStyle = FormBorderStyle.FixedDialog;
+                pf.MaximizeBox = false;
+                pf.MinimizeBox = false;
+                pf.StartPosition = FormStartPosition.CenterScreen;
+                pf.ClientSize = new Size(420, 150);
+                pf.Icon = Program.AppIcon(32);
+
+                var bar = new ProgressBar();
+                bar.SetBounds(20, 20, 380, 22);
+                bar.Minimum = 0;
+                bar.Maximum = 100;
+
+                var lbl = new Label();
+                lbl.Text = Lang.T("正在下载…", "Downloading…");
+                lbl.SetBounds(20, 52, 380, 20);
+
+                var btn = new Button();
+                btn.Text = Lang.T("取消", "Cancel");
+                btn.SetBounds(320, 100, 80, 28);
+                btn.Click += delegate
+                {
+                    cancelFlag = true;
+                    lbl.Text = Lang.T("正在取消…", "Cancelling…");
+                    btn.Enabled = false;
+                };
+
+                pf.Controls.Add(bar);
+                pf.Controls.Add(lbl);
+                pf.Controls.Add(btn);
+
+                pf.Shown += delegate
+                {
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try
+                        {
+                            gotFile = Update.Download(out gotSize,
+                                delegate(long g, long t)
+                                {
+                                    try
+                                    {
+                                        pf.BeginInvoke((MethodInvoker)delegate
+                                        {
+                                            if (t > 0) bar.Value = (int)Math.Min(100, g * 100 / t);
+                                            lbl.Text = (t > 0 ? (g * 100 / t) + "%" : "") + "   "
+                                                + (g / 1024) + " KB" + (t > 0 ? " / " + (t / 1024) + " KB" : "");
+                                        });
+                                    }
+                                    catch { }
+                                },
+                                delegate { return cancelFlag; });
+                        }
+                        catch { }
+                        try { pf.BeginInvoke((MethodInvoker)delegate { pf.Close(); }); } catch { }
+                    });
+                };
+
+                pf.ShowDialog();
+            }
+
+            size = gotSize;
+            cancelled = Update.LastCancelled;
+            return gotFile;
+        }
+
         void CheckUpdateUI(bool manual)
         {
             ThreadPool.QueueUserWorkItem(delegate
@@ -4311,7 +4523,9 @@ namespace FoxColor
                     if (r != DialogResult.Yes) return;
 
                     long size;
-                    string file = Update.Download(out size);
+                    bool cancelled;
+                    string file = DownloadWithProgress(out size, out cancelled);
+                    if (file == null && cancelled) return;
                     if (file == null)
                     {
                         MessageBox.Show(
@@ -4357,7 +4571,7 @@ namespace FoxColor
                     bool ok = Update.Check();
                     Config.UpdateLast = DateTime.Now.ToString("yyyyMMdd");
                     if (!ok) return;
-                    _updateTag = Update.IsNewer ? Update.LatestTag : "";
+                    _updateTag = (Update.IsNewer && Update.LatestTag != Config.UpdateSkip) ? Update.LatestTag : "";
                     RefreshUpdateBadgeAsync();
                 });
             }
@@ -4824,6 +5038,7 @@ namespace FoxColor
             {
                 if (_timer != null) { _timer.Stop(); _timer.Dispose(); }
                 if (_animTimer != null) { _animTimer.Stop(); _animTimer.Dispose(); _animTimer = null; }
+                if (_hotkeys != null) { _hotkeys.Dispose(); _hotkeys = null; }
                 _icon.Visible = false;
                 _icon.Dispose();
             }
@@ -4978,17 +5193,46 @@ namespace FoxColor
                 return sr.ReadToEnd();
         }
 
+        public static bool LastCancelled;
+
         public static string Download(out long size)
         {
+            return Download(out size, null, null);
+        }
+
+        public static string Download(out long size, Action<long, long> progress, Func<bool> cancelled)
+        {
             size = 0;
+            LastCancelled = false;
             if (string.IsNullOrEmpty(DownloadUrl)) { Error = "no exe asset"; return null; }
+            string dest = Path.Combine(Path.GetDirectoryName(Paths.ExePath()), "FoxColor-update.exe");
             try
             {
                 Tls();
-                string dest = Path.Combine(Path.GetDirectoryName(Paths.ExePath()), "FoxColor-update.exe");
                 if (File.Exists(dest)) File.Delete(dest);
-                FetchTo(DownloadUrl, dest);
-                size = new FileInfo(dest).Length;
+                var req = (HttpWebRequest)WebRequest.Create(DownloadUrl);
+                req.UserAgent = "FoxColor/" + Program.Version;
+                req.AllowAutoRedirect = true;
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 30000;
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var st = resp.GetResponseStream())
+                using (var fs = File.Create(dest))
+                {
+                    long total = resp.ContentLength;
+                    byte[] buf = new byte[65536];
+                    long got = 0;
+                    int n;
+                    while ((n = st.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (cancelled != null && cancelled())
+                            throw new OperationCanceledException();
+                        fs.Write(buf, 0, n);
+                        got += n;
+                        if (progress != null) { try { progress(got, total); } catch { } }
+                    }
+                    size = got;
+                }
                 if (size < 100000) { Error = "download too small: " + size; return null; }
                 string verr;
                 if (!VerifySha(dest, out verr))
@@ -4999,7 +5243,19 @@ namespace FoxColor
                 }
                 return dest;
             }
-            catch (Exception ex) { Error = WebErr(ex); return null; }
+            catch (OperationCanceledException)
+            {
+                LastCancelled = true;
+                Error = "cancelled";
+                try { File.Delete(dest); } catch { }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Error = WebErr(ex);
+                try { File.Delete(dest); } catch { }
+                return null;
+            }
         }
 
         public static string ShaUrl = "";
@@ -5290,6 +5546,12 @@ namespace FoxColor
         }
     }
 }
+
+
+
+
+
+
 
 
 

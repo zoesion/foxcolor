@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
-![Version](https://img.shields.io/badge/version-3.10-green)
+![Version](https://img.shields.io/badge/version-3.11-green)
 
 ## Why
 
@@ -63,6 +63,9 @@ Settings → **Clamp engine**:
 - **Tray resident**: double-click opens the panel, right-click switches modes; optional autostart
 - **Auto re-apply** after sleep, unlock, display changes and driver reloads
 - **Mode guide** inside the app (Settings → Mode guide)
+- **Update UX**: download progress/cancel, skip this version, window position remembered
+- **Global hotkeys**: Ctrl+Alt+1..9 switch the 9 modes (toggle in Settings)
+- **Clamp fallback**: if FoxClamp fails, falls back to msovideo with a tray notice
 - **HDR detection**: when HDR is on, an amber note says the LUT is ignored, so modes do not look broken
 - **Auto-update**: Help → Check for updates; silent daily check, shown as an amber pill at the top-right (no popup); click it to download and restart. Downloads are SHA-256 verified; if the folder is read-only, the download page opens instead
 - **Support the developer**: built-in reward page, completely optional
@@ -165,6 +168,8 @@ Or run `build.ps1`.
 ## License
 
 MIT (see LICENSE). No msovideo_srgb code is included or required; the external engine is only invoked as an optional compatibility path.
+
+
 
 
 
