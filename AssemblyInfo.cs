@@ -5,8 +5,9 @@
 [assembly: AssemblyProduct("FoxColor")]
 [assembly: AssemblyCompany("zoesion")]
 [assembly: AssemblyCopyright("MIT License (c) 2026 zoesion")]
-[assembly: AssemblyVersion("3.11.0.0")]
-[assembly: AssemblyFileVersion("3.11.0.0")]
-[assembly: AssemblyInformationalVersion("3.11")]
+[assembly: AssemblyVersion("3.12.0.0")]
+[assembly: AssemblyFileVersion("3.12.0.0")]
+[assembly: AssemblyInformationalVersion("3.12")]
+
 
 

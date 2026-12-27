@@ -1,4 +1,4 @@
-﻿// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
+// FoxColor V2.1 — 显示器色彩托盘工具（替代 MSI True Color 主要模式）
 // 单文件 C#，无控制台窗口，托盘常驻。
 // V2.1：单实例、UI 异常兜底、DPI 感知、菜单 Opening 重建、msovideo_srgb 钳制集成。
 using System;
@@ -21,7 +21,7 @@ namespace FoxColor
 {
     static class Program
     {
-        public const string Version = "3.11";   // 每次发版 +0.01
+        public const string Version = "3.12";   // 每次发版 +0.01
         static Mutex _mutex;
         static MemoryStream _iconStream;
         public static string IconSource = "none";
@@ -1591,7 +1591,22 @@ namespace FoxColor
     static class Autostart
     {
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
         const string ValueName = "FoxColor";
+
+        static bool ApprovedDisabled()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(ApprovedKey))
+                {
+                    if (k == null) return false;
+                    byte[] b = k.GetValue(ValueName) as byte[];
+                    return b != null && b.Length > 0 && b[0] == 2;
+                }
+            }
+            catch { return false; }
+        }
 
         public static bool IsOn()
         {
@@ -1601,8 +1616,9 @@ namespace FoxColor
                 {
                     if (k == null) return false;
                     string v = k.GetValue(ValueName) as string;
-                    return !string.IsNullOrEmpty(v);
+                    if (string.IsNullOrEmpty(v)) return false;
                 }
+                return !ApprovedDisabled();
             }
             catch { return false; }
         }
@@ -1625,6 +1641,12 @@ namespace FoxColor
                         k.SetValue(ValueName, "\"" + Paths.ExePath() + "\" -minimize", RegistryValueKind.String);
                     else
                         k.DeleteValue(ValueName, false);
+                }
+                if (on)
+                {
+                    // 清掉任务管理器/设置里“禁用启动”留下的标记
+                    using (var ak = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
+                        if (ak != null) ak.DeleteValue(ValueName, false);
                 }
                 bool now = IsOn();
                 detail = "now=" + (now ? "on" : "off");
@@ -5546,6 +5568,7 @@ namespace FoxColor
         }
     }
 }
+
 
 
 
